@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{.Lab.Meta.ShortTitle}} — SocratLab</title>
+  <link rel="stylesheet" href="/static/vendor/codemirror/codemirror.min.css">
+  <link rel="stylesheet" href="/static/vendor/highlight/github.min.css">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body data-lab-id="{{.Lab.Meta.ID}}" data-student-code="{{.StudentCode}}">
+  <header class="topbar">
+    <div class="brand">SocratLab <span class="lab-title">/ {{.Lab.Meta.Title}}</span></div>
+    <div class="user-box">
+      <span class="badge">{{.StudentCode}}</span>
+      <form method="post" action="/logout"><button class="btn btn-link" type="submit">Выйти</button></form>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <section class="panel left-panel">
+      <nav class="tabs">
+        <button class="tab-btn active" data-tab="task">Задание</button>
+        <button class="tab-btn" data-tab="theory">Теория</button>
+        <button class="tab-btn" data-tab="history">История попыток (<span id="attempt-count">0</span>)</button>
+      </nav>
+      <div id="tab-task" class="tab-content markdown-body active">{{.TaskHTML}}</div>
+      <div id="tab-theory" class="tab-content markdown-body">{{.TheoryHTML}}</div>
+      <div id="tab-history" class="tab-content">
+        <div id="attempts-list" class="attempts-list"><p class="muted">Попыток пока нет.</p></div>
+      </div>
+    </section>
+
+    <section class="panel right-panel">
+      <div class="editor-header">
+        <h2>Решение (Go)</h2>
+        <div class="editor-actions">
+          <label class="btn btn-secondary file-label">
+            Загрузить .go
+            <input type="file" id="file-input" accept=".go" hidden>
+          </label>
+          <button id="submit-btn" class="btn btn-primary">Проверить решение</button>
+        </div>
+      </div>
+      <textarea id="code-editor">{{.Lab.Template}}</textarea>
+      <div id="editor-resize-handle" class="editor-resize-handle" title="Потяните, чтобы изменить высоту редактора"></div>
+
+      <div id="result-panel" class="result-panel hidden">
+        <div class="result-summary">
+          <span id="result-status" class="status-badge"></span>
+          <span id="result-tests"></span>
+          <button id="result-close" class="btn btn-link result-close" type="button">Закрыть</button>
+        </div>
+        <pre id="result-output" class="output-pre"></pre>
+        <div id="lint-block" class="lint-block hidden">
+          <h3>Рекомендации по качеству кода (не влияют на зачёт)</h3>
+          <ul id="lint-list"></ul>
+        </div>
+      </div>
+
+      <div class="chat-panel">
+        <h2>Диалог с ИИ-агентом</h2>
+        <div id="chat-messages" class="chat-messages"></div>
+        <form id="chat-form" class="chat-form">
+          <textarea id="chat-input" rows="2" placeholder="Задайте вопрос по теории или попросите подсказку…"></textarea>
+          <button type="submit" class="btn btn-primary">Отправить</button>
+        </form>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/vendor/codemirror/codemirror.min.js"></script>
+  <script src="/static/vendor/codemirror/go.min.js"></script>
+  <script src="/static/vendor/highlight/highlight.min.js"></script>
+  <script src="/static/vendor/highlight/go.min.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

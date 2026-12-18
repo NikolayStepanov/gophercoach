@@ -1,0 +1,20 @@
+id: gradient_descent
+title: "Лабораторная работа 1. Градиентный спуск"
+short_title: "Градиентный спуск"
+goal: "Понять оптимизацию функции потерь MSE методом градиентного спуска и роль скорости обучения на примере линейной регрессии."
+signatures:
+  - "func TrainLinearRegression(X [][]float64, y []float64, lr float64, epochs int) (w []float64, b float64)"
+  - "func Predict(X [][]float64, w []float64, b float64) []float64"
+required_functions:
+  - name: TrainLinearRegression
+    params: ["[][]float64", "[]float64", "float64", "int"]
+    results: ["[]float64", "float64"]
+  - name: Predict
+    params: ["[][]float64", "[]float64", "float64"]
+    results: ["[]float64"]
+constraints:
+  - "Пакет main, только стандартная библиотека Go."
+  - "Максимальный размер файла решения — 64 КБ."
+  - "Градиент должен усредняться по количеству примеров."
+  - "Время выполнения всех тестов — не более 5 секунд."
+pass_criteria: "Все 5 автоматических тестов завершаются успешно; параметры сходятся к истинным значениям с точностью до 0.02."

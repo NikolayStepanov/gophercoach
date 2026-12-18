@@ -1,0 +1,68 @@
+services:
+  server:
+    build:
+      context: .
+      target: server
+    ports:
+      - "${SERVER_PORT:-8080}:8080"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      SERVER_ADDR: ":8080"
+      SESSION_SECRET: "${SESSION_SECRET:-dev-session-secret-change-in-production}"
+      TEACHER_TOKEN: "${TEACHER_TOKEN:-dev-teacher-token}"
+      INTERNAL_API_TOKEN: "${INTERNAL_API_TOKEN:-dev-internal-token}"
+      DB_PATH: "/app/data/socratlab.db"
+      RESULTS_DIR: "/app/results"
+      MAXBOT_INTERNAL_URL: "http://maxbot:8081"
+      RUNNER_MODE: "${RUNNER_MODE:-local}"
+      LLM_PROVIDER: "${LLM_PROVIDER:-mock}"
+      GIGACHAT_AUTH_KEY: "${GIGACHAT_AUTH_KEY:-}"
+      GIGACHAT_SCOPE: "${GIGACHAT_SCOPE:-GIGACHAT_API_PERS}"
+      GIGACHAT_MODEL: "${GIGACHAT_MODEL:-GigaChat}"
+      GIGACHAT_BASE_URL: "${GIGACHAT_BASE_URL:-https://api.giga.chat/v1}"
+      GIGACHAT_AUTH_URL: "${GIGACHAT_AUTH_URL:-https://ngw.devices.sberbank.ru:9443/api/v2/oauth}"
+      GIGACHAT_CA_CERT: "${GIGACHAT_CA_CERT:-}"
+      OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
+      OPENAI_BASE_URL: "${OPENAI_BASE_URL:-https://api.openai.com/v1}"
+      OPENAI_MODEL: "${OPENAI_MODEL:-gpt-4o-mini}"
+    volumes:
+      - app-data:/app/data
+      - app-results:/app/results
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
+
+  maxbot:
+    build:
+      context: .
+      target: maxbot
+    stdin_open: true
+    tty: true
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      INTERNAL_API_TOKEN: "${INTERNAL_API_TOKEN:-dev-internal-token}"
+      MAXBOT_MODE: "${MAXBOT_MODE:-dev}"
+      MAX_BOT_TOKEN: "${MAX_BOT_TOKEN:-}"
+      MAXBOT_DB_PATH: "/app/data/maxbot.db"
+      MAXBOT_INTERNAL_ADDR: "0.0.0.0:8081"
+      SERVER_INTERNAL_URL: "http://server:8080"
+      TEACHER_MAX_IDS: "${TEACHER_MAX_IDS:-}"
+    volumes:
+      - maxbot-data:/app/data
+    depends_on:
+      server:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  app-data:
+  app-results:
+  maxbot-data:

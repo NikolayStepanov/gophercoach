@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Вход — SocratLab</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="login-page">
+  <main class="login-card">
+    <h1>SocratLab</h1>
+    <p class="subtitle">Практические занятия по алгоритмам ИИ на Go</p>
+    <form method="post" action="/login">
+      <label for="student_code">Идентификатор студента</label>
+      <input type="text" id="student_code" name="student_code" placeholder="SL-XXXXXX" required autocomplete="off" autofocus>
+      {{if .Error}}<p class="error-text">{{.Error}}</p>{{end}}
+      <button type="submit" class="btn btn-primary">Войти</button>
+    </form>
+    <p class="hint">Получите идентификатор у бота MAX командой <code>/start</code>.</p>
+  </main>
+</body>
+</html>

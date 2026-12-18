@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Панель преподавателя — SocratLab</title>
+  <link rel="stylesheet" href="/static/vendor/highlight/github.min.css">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">SocratLab <span class="lab-title">/ Панель преподавателя</span></div>
+    <a class="btn btn-link" href="/">К работе студента</a>
+  </header>
+
+  {{if not .Authenticated}}
+  <main class="login-card">
+    <h2>Вход для преподавателя</h2>
+    <form method="post" action="/teacher/login">
+      <label for="token">Токен преподавателя</label>
+      <input type="password" id="token" name="token" required autofocus>
+      {{if .Error}}<p class="error-text">{{.Error}}</p>{{end}}
+      <button type="submit" class="btn btn-primary">Войти</button>
+    </form>
+  </main>
+  {{else}}
+  <main class="teacher-layout">
+    <section class="panel">
+      <h2>Студенты ({{.Lab.Meta.ShortTitle}})</h2>
+      <p class="muted">Чтобы узнать ФИО студента по идентификатору, отправьте боту MAX команду <code>/who SL-XXXXXX</code>.</p>
+      <table class="students-table">
+        <thead>
+          <tr><th>ID студента</th><th>Статус</th><th>Попыток</th><th>Тесты</th><th>Оценка</th><th></th></tr>
+        </thead>
+        <tbody>
+          {{range .Students}}
+          <tr>
+            <td><code>{{.StudentCode}}</code></td>
+            <td><span class="status-badge status-{{.Status}}">{{.Status}}</span></td>
+            <td>{{.Attempts}}</td>
+            <td>{{.PassedTests}} / {{.TotalTests}}</td>
+            <td>{{if .Grade}}{{.Grade}}{{else}}—{{end}}</td>
+            <td><a class="btn btn-secondary" href="/teacher?student={{.StudentCode}}">Открыть</a></td>
+          </tr>
+          {{else}}
+          <tr><td colspan="6" class="muted">Студентов пока нет.</td></tr>
+          {{end}}
+        </tbody>
+      </table>
+    </section>
+
+    {{if .Selected}}
+    <section class="panel">
+      <h2>Работа студента <code>{{.Selected.StudentCode}}</code></h2>
+      <form method="post" action="/teacher/grade" class="grade-form">
+        <input type="hidden" name="student_code" value="{{.Selected.StudentCode}}">
+        <input type="hidden" name="lab_id" value="{{.Lab.Meta.ID}}">
+        <label>Оценка
+          <select name="grade">
+            <option value="">—</option>
+            {{$g := .GradeInfo.Grade}}
+            <option value="5" {{if eq $g "5"}}selected{{end}}>5 (отлично)</option>
+            <option value="4" {{if eq $g "4"}}selected{{end}}>4 (хорошо)</option>
+            <option value="3" {{if eq $g "3"}}selected{{end}}>3 (удовлетворительно)</option>
+            <option value="2" {{if eq $g "2"}}selected{{end}}>2 (неудовлетворительно)</option>
+          </select>
+        </label>
+        <label>Комментарий
+          <input type="text" name="comment" value="{{.GradeInfo.Comment}}" placeholder="Комментарий к работе">
+        </label>
+        <button type="submit" class="btn btn-primary">Сохранить оценку</button>
+      </form>
+
+      <h3>История попыток</h3>
+      {{range .Attempts}}
+      <details class="attempt-card">
+        <summary>
+          Попытка #{{.ID}} — <span class="status-badge status-{{.Status}}">{{.Status}}</span>
+          ({{.PassedTests}}/{{.TotalTests}} тестов, {{.CreatedAt.Format "2006-01-02 15:04:05"}})
+        </summary>
+        <pre><code class="language-go">{{.Code}}</code></pre>
+        {{if .LintWarnings}}<ul>{{range .LintWarnings}}<li>Строка {{.Line}} ({{.Linter}}): {{.Message}}</li>{{end}}</ul>{{end}}
+      </details>
+      {{else}}
+      <p class="muted">Попыток пока нет.</p>
+      {{end}}
+    </section>
+    {{end}}
+  </main>
+  <script src="/static/vendor/highlight/highlight.min.js"></script>
+  <script src="/static/vendor/highlight/go.min.js"></script>
+  <script>hljs.highlightAll();</script>
+  {{end}}
+</body>
+</html>

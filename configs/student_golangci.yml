@@ -1,0 +1,57 @@
+version: "2"
+
+linters:
+  default: none
+  enable:
+    - govet
+    - staticcheck
+    - ineffassign
+    - wastedassign
+    - unused
+    - unconvert
+    - predeclared
+    - depguard
+    - revive
+    - misspell
+  settings:
+    staticcheck:
+      checks:
+        - "SA*"
+        - "S1*"
+    depguard:
+      rules:
+        student:
+          deny:
+            - pkg: "os/exec"
+              desc: "Запуск внешних команд в учебном решении не нужен."
+            - pkg: "net"
+              desc: "Сетевые вызовы запрещены в учебном решении."
+            - pkg: "net/http"
+              desc: "Сетевые вызовы запрещены в учебном решении."
+            - pkg: "syscall"
+              desc: "Системные вызовы запрещены в учебном решении."
+            - pkg: "unsafe"
+              desc: "Пакет unsafe запрещён в учебном решении."
+            - pkg: "plugin"
+              desc: "Загрузка плагинов запрещена в учебном решении."
+    revive:
+      enable-all-rules: false
+      rules:
+        - name: if-return
+        - name: indent-error-flow
+        - name: range
+        - name: unreachable-code
+    misspell:
+      locale: US
+  exclusions:
+    rules:
+      - linters:
+          - revive
+          - unused
+        path: _test\.go$
+        text: unused-parameter
+    paths:
+      - vendor
+      - third_party$
+      - builtin$
+      - examples$

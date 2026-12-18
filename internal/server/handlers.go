@@ -1,0 +1,289 @@
+package server
+
+import (
+	"crypto/subtle"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"socratlab/internal/labs"
+	"socratlab/internal/runner"
+	"socratlab/internal/storage"
+)
+
+func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *Server) handleLoginPage(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.currentStudent(r); ok {
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+		return
+	}
+	_ = s.tmpl.ExecuteTemplate(w, "login.html", map[string]string{"Error": ""})
+}
+
+func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
+	code := strings.ToUpper(strings.TrimSpace(r.FormValue("student_code")))
+	if !storage.CodeRegexp.MatchString(code) {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = s.tmpl.ExecuteTemplate(w, "login.html", map[string]string{"Error": "Неверный формат идентификатора. Ожидается SL-XXXXXX."})
+		return
+	}
+	ok, err := s.verifier.Verify(r.Context(), code)
+	if err != nil {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_ = s.tmpl.ExecuteTemplate(w, "login.html", map[string]string{"Error": "Сервис идентификации временно недоступен. Убедитесь, что MAX-бот запущен."})
+		return
+	}
+	if !ok {
+		w.WriteHeader(http.StatusForbidden)
+		_ = s.tmpl.ExecuteTemplate(w, "login.html", map[string]string{"Error": "Идентификатор не выдан ботом MAX. Получите его командой /start."})
+		return
+	}
+	if err := s.store.EnsureStudent(r.Context(), code); err != nil {
+		writeError(w, http.StatusInternalServerError, "Ошибка сохранения студента")
+		return
+	}
+	token := signValue(s.cfg.SessionSecret, code, time.Now().Add(24*time.Hour))
+	setCookie(w, r, sessionCookie, token, 86400)
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
+	clearCookie(w, r, sessionCookie)
+	http.Redirect(w, r, "/login", http.StatusSeeOther)
+}
+
+func (s *Server) handleLabPage(w http.ResponseWriter, r *http.Request) {
+	student, ok := s.currentStudent(r)
+	if !ok {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+	labID := r.URL.Query().Get("lab")
+	if labID == "" {
+		labID = "gradient_descent"
+	}
+	lab, err := labs.Get(labID)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	_ = s.tmpl.ExecuteTemplate(w, "lab.html", map[string]any{
+		"StudentCode": student,
+		"Lab":         lab,
+		"TaskHTML":    s.renderMarkdown(lab.Task),
+		"TheoryHTML":  s.renderMarkdown(lab.Theory),
+	})
+}
+
+func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
+	student, ok := s.requireStudentAPI(w, r)
+	if !ok {
+		return
+	}
+	labID := r.PathValue("id")
+	if _, err := labs.Get(labID); err != nil {
+		writeError(w, http.StatusNotFound, "Лабораторная не найдена")
+		return
+	}
+	attempts, err := s.store.ListAttempts(r.Context(), student, labID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Ошибка загрузки попыток")
+		return
+	}
+	msgs, err := s.store.ListMessages(r.Context(), student, labID, 50)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Ошибка загрузки сообщений")
+		return
+	}
+	st, err := s.store.GetDialogState(r.Context(), student, labID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Ошибка загрузки состояния")
+		return
+	}
+	if attempts == nil {
+		attempts = []*storage.Attempt{}
+	}
+	if msgs == nil {
+		msgs = []*storage.ChatMessage{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"attempts": attempts,
+		"messages": msgs,
+		"state":    st,
+	})
+}
+
+func (s *Server) handleSubmit(w http.ResponseWriter, r *http.Request) {
+	student, ok := s.requireStudentAPI(w, r)
+	if !ok {
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, runner.MaxCodeSize+8192)
+	var req struct {
+		Code string `json:"code"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "Некорректный запрос или превышен лимит размера")
+		return
+	}
+	resp, err := s.orch.HandleSubmit(r.Context(), student, r.PathValue("id"), req.Code)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
+	student, ok := s.requireStudentAPI(w, r)
+	if !ok {
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 64*1024)
+	var req struct {
+		Message string `json:"message"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "Некорректный запрос")
+		return
+	}
+	resp, err := s.orch.HandleChat(r.Context(), student, r.PathValue("id"), req.Message)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleTeacher(w http.ResponseWriter, r *http.Request) {
+	if !s.isTeacher(r) {
+		_ = s.tmpl.ExecuteTemplate(w, "teacher.html", map[string]any{"Authenticated": false})
+		return
+	}
+	labID := "gradient_descent"
+	lab, err := labs.Get(labID)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	students, err := s.store.ListStudentProgress(r.Context(), labID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Ошибка загрузки студентов")
+		return
+	}
+	data := map[string]any{
+		"Authenticated": true,
+		"Lab":           lab,
+		"Students":      students,
+	}
+	selectedCode := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("student")))
+	if storage.CodeRegexp.MatchString(selectedCode) {
+		attempts, err := s.store.ListAttempts(r.Context(), selectedCode, labID)
+		if err == nil {
+			sum, sumErr := s.store.GetStudentSummary(r.Context(), selectedCode, labID)
+			if sumErr == nil {
+				data["Selected"] = sum
+				data["GradeInfo"] = sum
+				data["Attempts"] = attempts
+			}
+		}
+	}
+	_ = s.tmpl.ExecuteTemplate(w, "teacher.html", data)
+}
+
+func (s *Server) handleTeacherLogin(w http.ResponseWriter, r *http.Request) {
+	token := r.FormValue("token")
+	if subtle.ConstantTimeCompare([]byte(token), []byte(s.cfg.TeacherToken)) != 1 {
+		w.WriteHeader(http.StatusForbidden)
+		_ = s.tmpl.ExecuteTemplate(w, "teacher.html", map[string]any{
+			"Authenticated": false,
+			"Error":         "Неверный токен преподавателя.",
+		})
+		return
+	}
+	signed := signValue(s.cfg.SessionSecret, "teacher", time.Now().Add(12*time.Hour))
+	setCookie(w, r, teacherCookie, signed, 43200)
+	http.Redirect(w, r, "/teacher", http.StatusSeeOther)
+}
+
+func (s *Server) handleTeacherGrade(w http.ResponseWriter, r *http.Request) {
+	if !s.isTeacher(r) {
+		writeError(w, http.StatusForbidden, "Доступ запрещён")
+		return
+	}
+	code := strings.ToUpper(strings.TrimSpace(r.FormValue("student_code")))
+	labID := r.FormValue("lab_id")
+	if !storage.CodeRegexp.MatchString(code) {
+		writeError(w, http.StatusBadRequest, "Некорректный идентификатор")
+		return
+	}
+	if err := s.store.SaveGrade(r.Context(), code, labID, r.FormValue("grade"), r.FormValue("comment")); err != nil {
+		writeError(w, http.StatusInternalServerError, "Ошибка сохранения оценки")
+		return
+	}
+	if err := s.reports.Generate(r.Context(), code, labID); err != nil {
+		writeError(w, http.StatusInternalServerError, "Ошибка обновления отчёта")
+		return
+	}
+	http.Redirect(w, r, "/teacher?student="+code, http.StatusSeeOther) // #nosec G710 -- code validated by CodeRegexp
+}
+
+func (s *Server) handleInternalSummary(w http.ResponseWriter, r *http.Request) {
+	token := r.Header.Get("X-Internal-Token")
+	if s.cfg.InternalAPIToken == "" || subtle.ConstantTimeCompare([]byte(token), []byte(s.cfg.InternalAPIToken)) != 1 {
+		writeError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	code := r.PathValue("code")
+	if !storage.CodeRegexp.MatchString(code) {
+		writeError(w, http.StatusBadRequest, "invalid code")
+		return
+	}
+	sum, err := s.store.GetStudentSummary(r.Context(), code, "gradient_descent")
+	if errors.Is(err, storage.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "student not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	writeJSON(w, http.StatusOK, sum)
+}
+
+func (s *Server) currentStudent(r *http.Request) (string, bool) {
+	cookie, err := r.Cookie(sessionCookie)
+	if err != nil {
+		return "", false
+	}
+	code, ok := verifyValue(s.cfg.SessionSecret, cookie.Value)
+	if !ok || !storage.CodeRegexp.MatchString(code) {
+		return "", false
+	}
+	return code, true
+}
+
+func (s *Server) requireStudentAPI(w http.ResponseWriter, r *http.Request) (string, bool) {
+	student, ok := s.currentStudent(r)
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "Требуется вход по идентификатору студента")
+		return "", false
+	}
+	return student, true
+}
+
+func (s *Server) isTeacher(r *http.Request) bool {
+	if cookie, err := r.Cookie(teacherCookie); err == nil {
+		if val, ok := verifyValue(s.cfg.SessionSecret, cookie.Value); ok && val == "teacher" {
+			return true
+		}
+	}
+	if token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
+		return subtle.ConstantTimeCompare([]byte(token), []byte(s.cfg.TeacherToken)) == 1
+	}
+	return false
+}

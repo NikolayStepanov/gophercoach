@@ -1,0 +1,13 @@
+.git
+.gitignore
+.env
+data/
+results/
+bin/
+*.exe
+*.test
+*.out
+coverage.*
+.idea/
+.vscode/
+Описание проекта ИИ-агента.md

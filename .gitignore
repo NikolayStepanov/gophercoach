@@ -1,0 +1,33 @@
+# Environment & secrets
+.env
+
+# Build artifacts
+bin/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+
+# Local data & databases
+data/
+*.db
+*.db-shm
+*.db-wal
+
+# Student reports (keep directory placeholder)
+results/*
+!results/.gitkeep
+
+# Coverage & logs
+coverage.out
+coverage.html
+*.log
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
