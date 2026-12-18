@@ -1,5 +1,7 @@
 # SocratLab
 
+[![CI/CD](https://github.com/NikolayStepanov/socratlab/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/NikolayStepanov/socratlab/actions/workflows/ci-cd.yml)
+
 Учебный мультиагентный ИИ-помощник для практических занятий по алгоритмам ИИ на Go.
 В MVP реализована лабораторная работа **«Градиентный спуск»** (линейная регрессия и минимизация MSE).
 
@@ -9,6 +11,7 @@
 
 - [Возможности](#возможности)
 - [Быстрый старт в Docker](#быстрый-старт-в-docker)
+- [CI/CD и готовые Docker-образы](#cicd-и-готовые-docker-образы)
 - [Локальный запуск без Docker](#локальный-запуск-без-docker)
 - [Настройка LLM](#настройка-llm)
 - [Подключение реального бота MAX](#подключение-реального-бота-max)
@@ -80,6 +83,29 @@
    ```
 
    Базы SQLite и отчёты хранятся в Docker-томах `app-data`, `maxbot-data` и `app-results` и сохраняются между перезапусками.
+
+## CI/CD и готовые Docker-образы
+
+Конвейер GitHub Actions (`.github/workflows/ci-cd.yml`) запускается на каждый push и pull request в `main`:
+
+1. **CI (`Lint, test and vulnerability scan`)**: устанавливает `gofumpt`, `golangci-lint` и `govulncheck` закреплённых версий и выполняет `make check` (форматирование, линтеры, `go vet`, тесты с `-race`, проверка уязвимостей).
+2. **CD (`Build and publish Docker images`)**: после успешного CI собирает образы `server` и `maxbot`. На pull request сборка идёт без публикации; при push в `main` и по тегам `v*` образы публикуются в GitHub Container Registry (GHCR) через встроенный `GITHUB_TOKEN`:
+   - `ghcr.io/nikolaystepanov/socratlab-server`
+   - `ghcr.io/nikolaystepanov/socratlab-maxbot`
+
+   Ветка `main` обновляет тег `latest` (а также `main` и `sha-<commit>`), а тег `v1.2.3` создаёт теги `1.2.3` и `1.2`.
+
+Запуск опубликованных образов без локальной сборки:
+
+```bash
+cp .env.example .env
+# Заполните SESSION_SECRET, TEACHER_TOKEN, INTERNAL_API_TOKEN в .env
+
+docker compose pull
+docker compose up -d
+```
+
+По умолчанию Compose использует образы `:latest` из GHCR; переопределить их можно переменными `SERVER_IMAGE` и `MAXBOT_IMAGE` в `.env`. Команда `make docker-up` (`docker compose up -d --build`) по-прежнему собирает образы из локальных исходников.
 
 ## Локальный запуск без Docker
 

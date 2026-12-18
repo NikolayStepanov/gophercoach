@@ -1,5 +1,6 @@
 services:
   server:
+    image: ${SERVER_IMAGE:-ghcr.io/nikolaystepanov/socratlab-server:latest}
     build:
       context: .
       target: server
@@ -39,6 +40,7 @@ services:
     restart: unless-stopped
 
   maxbot:
+    image: ${MAXBOT_IMAGE:-ghcr.io/nikolaystepanov/socratlab-maxbot:latest}
     build:
       context: .
       target: maxbot
