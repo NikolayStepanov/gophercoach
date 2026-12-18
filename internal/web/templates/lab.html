@@ -6,9 +6,10 @@
   <title>{{.Lab.Meta.ShortTitle}} — SocratLab</title>
   <link rel="stylesheet" href="/static/vendor/codemirror/codemirror.min.css">
   <link rel="stylesheet" href="/static/vendor/highlight/github.min.css">
+  <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
   <link rel="stylesheet" href="/static/style.css">
 </head>
-<body data-lab-id="{{.Lab.Meta.ID}}" data-student-code="{{.StudentCode}}">
+<body class="lab-page" data-lab-id="{{.Lab.Meta.ID}}" data-student-code="{{.StudentCode}}">
   <header class="topbar">
     <div class="brand">SocratLab <span class="lab-title">/ {{.Lab.Meta.Title}}</span></div>
     <div class="user-box">
@@ -17,34 +18,35 @@
     </div>
   </header>
 
-  <main class="workspace">
-    <section class="panel left-panel">
-      <nav class="tabs">
-        <button class="tab-btn active" data-tab="task">Задание</button>
-        <button class="tab-btn" data-tab="theory">Теория</button>
-        <button class="tab-btn" data-tab="history">История попыток (<span id="attempt-count">0</span>)</button>
-      </nav>
-      <div id="tab-task" class="tab-content markdown-body active">{{.TaskHTML}}</div>
-      <div id="tab-theory" class="tab-content markdown-body">{{.TheoryHTML}}</div>
-      <div id="tab-history" class="tab-content">
+  <nav class="tabs" aria-label="Разделы лабораторной">
+    <button class="tab-btn" data-tab="task" type="button" aria-pressed="false">Задание</button>
+    <button class="tab-btn" data-tab="history" type="button" aria-pressed="false">История попыток (<span id="attempt-count">0</span>)</button>
+    <span class="tabs-separator" aria-hidden="true"></span>
+    <button class="tab-btn" data-tab="solution" type="button" aria-pressed="false">Решение</button>
+    <button class="tab-btn" data-tab="chat" type="button" aria-pressed="false">Диалог с ИИ-агентом</button>
+  </nav>
+
+  <main class="workspace" id="workspace">
+    <section class="panel" id="panel-materials" data-panel="materials" hidden>
+      <div id="tab-task" class="tab-content markdown-body" hidden>{{.TaskHTML}}</div>
+      <div id="tab-history" class="tab-content" hidden>
         <div id="attempts-list" class="attempts-list"><p class="muted">Попыток пока нет.</p></div>
       </div>
     </section>
 
-    <section class="panel right-panel">
+    <section class="panel panel-solution" id="panel-solution" data-panel="solution" hidden>
       <div class="editor-header">
-        <h2>Решение (Go)</h2>
         <div class="editor-actions">
           <label class="btn btn-secondary file-label">
             Загрузить .go
             <input type="file" id="file-input" accept=".go" hidden>
           </label>
-          <button id="submit-btn" class="btn btn-primary">Проверить решение</button>
+          <button id="submit-btn" class="btn btn-primary" type="button">Проверить решение</button>
         </div>
       </div>
-      <textarea id="code-editor">{{.Lab.Template}}</textarea>
-      <div id="editor-resize-handle" class="editor-resize-handle" title="Потяните, чтобы изменить высоту редактора"></div>
-
+      <div class="editor-wrap" id="editor-wrap">
+        <textarea id="code-editor">{{.Lab.Template}}</textarea>
+      </div>
       <div id="result-panel" class="result-panel hidden">
         <div class="result-summary">
           <span id="result-status" class="status-badge"></span>
@@ -57,22 +59,31 @@
           <ul id="lint-list"></ul>
         </div>
       </div>
-
-      <div class="chat-panel">
-        <h2>Диалог с ИИ-агентом</h2>
-        <div id="chat-messages" class="chat-messages"></div>
-        <form id="chat-form" class="chat-form">
-          <textarea id="chat-input" rows="2" placeholder="Задайте вопрос по теории или попросите подсказку…"></textarea>
-          <button type="submit" class="btn btn-primary">Отправить</button>
-        </form>
-      </div>
     </section>
+
+    <section class="panel panel-chat" id="panel-chat" data-panel="chat" hidden>
+      <div id="chat-messages" class="chat-messages markdown-body"></div>
+      <div id="chat-suggestions" class="chat-suggestions">
+        <button class="btn btn-secondary suggestion-btn" type="button" data-question="Объясни кратко теорию по этой лабораторной работе">Объясни теорию кратко</button>
+        <button class="btn btn-secondary suggestion-btn" type="button" data-question="С чего начать решение? Подскажи первый шаг, не давая готовый код">С чего начать решение?</button>
+        <button class="btn btn-secondary suggestion-btn" type="button" data-question="Как работает автоматическая проверка решения?">Как работает проверка?</button>
+      </div>
+      <form id="chat-form" class="chat-form">
+        <textarea id="chat-input" rows="2" placeholder="Задайте вопрос по теории или попросите подсказку…"></textarea>
+        <button type="submit" class="btn btn-primary">Отправить</button>
+      </form>
+    </section>
+
+    <div id="workspace-empty" class="workspace-empty" hidden>
+      <p>Выберите вкладку выше, чтобы начать работу.</p>
+    </div>
   </main>
 
   <script src="/static/vendor/codemirror/codemirror.min.js"></script>
   <script src="/static/vendor/codemirror/go.min.js"></script>
   <script src="/static/vendor/highlight/highlight.min.js"></script>
   <script src="/static/vendor/highlight/go.min.js"></script>
+  <script src="/static/vendor/katex/katex.min.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

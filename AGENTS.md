@@ -17,7 +17,8 @@
 - `internal/agent` — Оркестратор, Обучающий агент, Агент подсказок, Агент контроля понимания, фильтр утечек кода (`guardrail`).
 - `internal/storage` — SQLite (`modernc.org/sqlite`, без CGO): основная БД (`socratlab.db`) и БД бота (`maxbot.db`).
 - `internal/report` — генерация Markdown-отчётов в `results/` по шаблону `samples/report.md`.
-- `internal/web` — только представление: шаблоны, CSS, клиентский JS и локальные vendor-библиотеки (CodeMirror, Highlight.js), встраиваемые через `embed.FS`.
+- `internal/web` — только представление: шаблоны, CSS, клиентский JS и локальные vendor-библиотеки (CodeMirror, Highlight.js, KaTeX), встраиваемые через `embed.FS`.
+- Рендеринг Markdown (условие задания и ответы агентов в чате) выполняется только на сервере через `goldmark` (`internal/server/markdown.go`, включая LaTeX `$...$` и `$$...$$` для KaTeX). Сырой HTML и опасные ссылки экранируются; ввод студента в чате выводится через `textContent`, без `innerHTML`.
 
 ## 3. Тулчейн и команды
 

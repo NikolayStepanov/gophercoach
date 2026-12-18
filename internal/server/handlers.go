@@ -75,7 +75,6 @@ func (s *Server) handleLabPage(w http.ResponseWriter, r *http.Request) {
 		"StudentCode": student,
 		"Lab":         lab,
 		"TaskHTML":    s.renderMarkdown(lab.Task),
-		"TheoryHTML":  s.renderMarkdown(lab.Theory),
 	})
 }
 
@@ -107,14 +106,24 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	if attempts == nil {
 		attempts = []*storage.Attempt{}
 	}
-	if msgs == nil {
-		msgs = []*storage.ChatMessage{}
+	messages := make([]chatMessageView, 0, len(msgs))
+	for _, m := range msgs {
+		view := chatMessageView{ChatMessage: m}
+		if m.Role == "assistant" {
+			view.ContentHTML = string(s.renderMarkdown(m.Content))
+		}
+		messages = append(messages, view)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"attempts": attempts,
-		"messages": msgs,
+		"messages": messages,
 		"state":    st,
 	})
+}
+
+type chatMessageView struct {
+	*storage.ChatMessage
+	ContentHTML string `json:"content_html,omitempty"`
 }
 
 func (s *Server) handleSubmit(w http.ResponseWriter, r *http.Request) {
@@ -135,7 +144,14 @@ func (s *Server) handleSubmit(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, resp)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"attempt_id": resp.AttemptID,
+		"result":     resp.Result,
+		"reply":      resp.Reply,
+		"reply_html": s.renderMarkdown(resp.Reply),
+		"agent_role": resp.AgentRole,
+		"state":      resp.State,
+	})
 }
 
 func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
@@ -156,7 +172,12 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, resp)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"reply":      resp.Reply,
+		"reply_html": s.renderMarkdown(resp.Reply),
+		"agent_role": resp.AgentRole,
+		"state":      resp.State,
+	})
 }
 
 func (s *Server) handleTeacher(w http.ResponseWriter, r *http.Request) {

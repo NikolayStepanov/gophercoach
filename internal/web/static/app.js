@@ -1,5 +1,7 @@
 (function () {
   const labID = document.body.dataset.labId;
+  const LAYOUT_KEY = 'socratlab.layout.v1';
+
   const editor = CodeMirror.fromTextArea(document.getElementById('code-editor'), {
     mode: 'text/x-go',
     lineNumbers: true,
@@ -17,34 +19,155 @@
     orchestrator: 'Ассистент',
   };
 
+  const panels = {
+    materials: document.getElementById('panel-materials'),
+    solution: document.getElementById('panel-solution'),
+    chat: document.getElementById('panel-chat'),
+  };
+  const tabContents = {
+    task: document.getElementById('tab-task'),
+    history: document.getElementById('tab-history'),
+  };
+
+  let activeInfoTab = null;
+  let solutionOpen = false;
+  let chatOpen = true;
+  let chatSending = false;
+
+  function loadLayout() {
+    try {
+      const raw = localStorage.getItem(LAYOUT_KEY);
+      if (!raw) return;
+      const saved = JSON.parse(raw);
+      activeInfoTab = saved.info === 'task' || saved.info === 'history' ? saved.info : null;
+      solutionOpen = Boolean(saved.solution);
+      chatOpen = Boolean(saved.chat);
+    } catch (err) {
+      console.warn('loadLayout', err);
+    }
+  }
+
+  function saveLayout() {
+    try {
+      localStorage.setItem(LAYOUT_KEY, JSON.stringify({
+        info: activeInfoTab,
+        solution: solutionOpen,
+        chat: chatOpen,
+      }));
+    } catch (err) {
+      console.warn('saveLayout', err);
+    }
+  }
+
+  function syncEditorSize() {
+    if (!solutionOpen) return;
+    const height = document.getElementById('editor-wrap').clientHeight;
+    if (height > 0) editor.setSize(null, height);
+    editor.refresh();
+  }
+
+  function applyLayout() {
+    document.querySelectorAll('.tab-btn').forEach((btn) => {
+      const tab = btn.dataset.tab;
+      let active = chatOpen;
+      if (tab === 'task' || tab === 'history') active = activeInfoTab === tab;
+      else if (tab === 'solution') active = solutionOpen;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    });
+
+    panels.materials.hidden = activeInfoTab === null;
+    tabContents.task.hidden = activeInfoTab !== 'task';
+    tabContents.history.hidden = activeInfoTab !== 'history';
+    panels.solution.hidden = !solutionOpen;
+    panels.chat.hidden = !chatOpen;
+
+    document.getElementById('workspace-empty').hidden = activeInfoTab !== null || solutionOpen || chatOpen;
+    saveLayout();
+    syncEditorSize();
+  }
+
   document.querySelectorAll('.tab-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
-      document.querySelectorAll('.tab-btn').forEach((b) => b.classList.remove('active'));
-      document.querySelectorAll('.tab-content').forEach((c) => c.classList.remove('active'));
-      btn.classList.add('active');
-      document.getElementById('tab-' + btn.dataset.tab).classList.add('active');
+      const tab = btn.dataset.tab;
+      if (tab === 'task' || tab === 'history') {
+        activeInfoTab = activeInfoTab === tab ? null : tab;
+      } else if (tab === 'solution') {
+        solutionOpen = !solutionOpen;
+      } else if (tab === 'chat') {
+        chatOpen = !chatOpen;
+      }
+      applyLayout();
     });
   });
+
+  window.addEventListener('resize', syncEditorSize);
+
+  function enhanceContent(root) {
+    if (window.hljs) {
+      root.querySelectorAll('pre code').forEach((el) => {
+        if (!el.dataset.highlighted) hljs.highlightElement(el);
+      });
+    }
+    if (window.katex) {
+      root.querySelectorAll('.math-inline, .math-display').forEach((el) => {
+        if (el.dataset.rendered) return;
+        katex.render(el.textContent, el, {
+          displayMode: el.classList.contains('math-display'),
+          throwOnError: false,
+        });
+        el.dataset.rendered = '1';
+      });
+    }
+  }
 
   document.getElementById('file-input').addEventListener('change', (e) => {
     const file = e.target.files[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = () => editor.setValue(String(reader.result));
+    reader.onload = () => {
+      editor.setValue(String(reader.result));
+      syncEditorSize();
+    };
     reader.readAsText(file);
   });
 
-  function addMessage(role, agentRole, content) {
+  function updateSuggestions() {
+    const box = document.getElementById('chat-messages');
+    const hasMessages = box.querySelector('.msg') !== null;
+    document.getElementById('chat-suggestions').hidden = hasMessages;
+    const hint = document.getElementById('chat-empty-hint');
+    if (!hasMessages && !hint) {
+      const empty = document.createElement('p');
+      empty.id = 'chat-empty-hint';
+      empty.className = 'chat-empty-hint';
+      empty.textContent = 'Задайте вопрос по теории, попросите подсказку или выберите один из вопросов ниже.';
+      box.appendChild(empty);
+    } else if (hasMessages && hint) {
+      hint.remove();
+    }
+  }
+
+  function addMessage(role, agentRole, content, contentHTML) {
     const box = document.getElementById('chat-messages');
     const div = document.createElement('div');
     div.className = 'msg ' + (role === 'user' ? 'msg-user' : 'msg-assistant');
     const label = document.createElement('span');
     label.className = 'msg-role';
     label.textContent = roleNames[role === 'user' ? 'user' : agentRole] || 'Агент';
+    const body = document.createElement('div');
+    body.className = 'msg-body';
+    if (role === 'assistant' && contentHTML) {
+      body.innerHTML = contentHTML;
+      enhanceContent(body);
+    } else {
+      body.textContent = content;
+    }
     div.appendChild(label);
-    div.appendChild(document.createTextNode(content));
+    div.appendChild(body);
     box.appendChild(div);
     box.scrollTop = box.scrollHeight;
+    updateSuggestions();
   }
 
   function renderAttempts(attempts) {
@@ -68,36 +191,13 @@
       pre.appendChild(code);
       det.appendChild(pre);
       list.appendChild(det);
+      enhanceContent(det);
     });
-    if (window.hljs) {
-      list.querySelectorAll('pre code').forEach((el) => hljs.highlightElement(el));
-    }
   }
-
-  const handle = document.getElementById('editor-resize-handle');
-  const savedHeight = Number(localStorage.getItem('editorHeight'));
-  if (savedHeight >= 150) editor.setSize(null, Math.min(savedHeight, window.innerHeight * 0.75));
-  handle.addEventListener('mousedown', (e) => {
-    e.preventDefault();
-    handle.classList.add('dragging');
-    const startY = e.clientY;
-    const startHeight = editor.getWrapperElement().offsetHeight;
-    const onMove = (ev) => {
-      const height = Math.max(150, Math.min(startHeight + ev.clientY - startY, window.innerHeight * 0.75));
-      editor.setSize(null, height);
-    };
-    const onUp = () => {
-      handle.classList.remove('dragging');
-      localStorage.setItem('editorHeight', String(editor.getWrapperElement().offsetHeight));
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
-    };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
-  });
 
   document.getElementById('result-close').addEventListener('click', () => {
     document.getElementById('result-panel').classList.add('hidden');
+    syncEditorSize();
   });
 
   function showResult(res) {
@@ -127,6 +227,7 @@
     } else {
       lintBlock.classList.add('hidden');
     }
+    syncEditorSize();
   }
 
   async function loadState() {
@@ -136,7 +237,8 @@
       const data = await resp.json();
       renderAttempts(data.attempts || []);
       document.getElementById('chat-messages').innerHTML = '';
-      (data.messages || []).forEach((m) => addMessage(m.role, m.agent_role, m.content));
+      (data.messages || []).forEach((m) => addMessage(m.role, m.agent_role, m.content, m.content_html));
+      updateSuggestions();
     } catch (err) {
       console.error('loadState', err);
     }
@@ -157,8 +259,10 @@
         alert(data.error || 'Ошибка проверки');
         return;
       }
+      solutionOpen = true;
+      chatOpen = true;
+      applyLayout();
       showResult(data.result);
-      addMessage('assistant', data.agent_role, data.reply);
       await loadState();
     } catch (err) {
       alert('Сетевая ошибка при проверке');
@@ -168,29 +272,47 @@
     }
   });
 
-  document.getElementById('chat-form').addEventListener('submit', async (e) => {
-    e.preventDefault();
+  async function sendChat(text) {
+    const message = text.trim();
+    if (!message || chatSending) return;
+    chatSending = true;
     const input = document.getElementById('chat-input');
-    const text = input.value.trim();
-    if (!text) return;
-    addMessage('user', 'user', text);
+    const submitBtn = document.querySelector('#chat-form button[type="submit"]');
+    submitBtn.disabled = true;
     input.value = '';
+    addMessage('user', 'user', message);
     try {
       const resp = await fetch(`/api/v1/labs/${labID}/chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: text }),
+        body: JSON.stringify({ message }),
       });
       const data = await resp.json();
       if (!resp.ok) {
         addMessage('assistant', 'orchestrator', data.error || 'Ошибка отправки сообщения');
         return;
       }
-      addMessage('assistant', data.agent_role, data.reply);
+      addMessage('assistant', data.agent_role, data.reply, data.reply_html);
     } catch (err) {
       addMessage('assistant', 'orchestrator', 'Сетевая ошибка. Попробуйте ещё раз.');
+    } finally {
+      chatSending = false;
+      submitBtn.disabled = false;
     }
+  }
+
+  document.getElementById('chat-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    sendChat(document.getElementById('chat-input').value);
   });
 
+  document.querySelectorAll('.suggestion-btn').forEach((btn) => {
+    btn.addEventListener('click', () => sendChat(btn.dataset.question || btn.textContent));
+  });
+
+  loadLayout();
+  applyLayout();
+  enhanceContent(tabContents.task);
+  updateSuggestions();
   loadState();
 })();

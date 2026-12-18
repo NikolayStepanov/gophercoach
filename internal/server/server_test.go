@@ -240,6 +240,79 @@ func TestTeacherGradingAndInternalSummary(t *testing.T) {
 	}
 }
 
+func TestLabPageAndChatRendering(t *testing.T) {
+	env := setupE2E(t)
+	env.issueAndLogin(t)
+
+	resp, err := env.client.Get(env.appURL + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	page := string(body)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("lab page got %d", resp.StatusCode)
+	}
+	for _, want := range []string{
+		`data-tab="task"`, `data-tab="history"`, `data-tab="solution"`, `data-tab="chat"`,
+		`id="panel-materials"`, `id="panel-solution"`, `id="panel-chat"`,
+		`vendor/katex/katex.min.css`, `vendor/katex/katex.min.js`, `class="math-display"`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("expected %q in lab page", want)
+		}
+	}
+	if strings.Contains(page, `data-tab="theory"`) {
+		t.Error("theory tab should be removed from lab page")
+	}
+
+	for _, asset := range []string{"/static/vendor/katex/katex.min.js", "/static/vendor/katex/katex.min.css"} {
+		resp, err = env.client.Get(env.appURL + asset)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Errorf("asset %s got %d, want 200", asset, resp.StatusCode)
+		}
+	}
+
+	resp = postJSON(t, env.client, env.appURL+"/api/v1/labs/gradient_descent/chat", map[string]string{
+		"message": "<script>alert(1)</script> Объясни скорость обучения lr",
+	})
+	var chatResp struct {
+		Reply     string `json:"reply"`
+		ReplyHTML string `json:"reply_html"`
+	}
+	decodeBody(t, resp, &chatResp)
+	if !strings.Contains(chatResp.Reply, "`lr`") || !strings.Contains(chatResp.ReplyHTML, "<code>lr</code>") {
+		t.Fatalf("unexpected chat reply_html: %+v", chatResp)
+	}
+
+	resp, err = env.client.Get(env.appURL + "/api/v1/labs/gradient_descent/state")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var state struct {
+		Messages []struct {
+			Role        string `json:"role"`
+			Content     string `json:"content"`
+			ContentHTML string `json:"content_html"`
+		} `json:"messages"`
+	}
+	decodeBody(t, resp, &state)
+	if len(state.Messages) != 2 {
+		t.Fatalf("expected 2 messages, got %d", len(state.Messages))
+	}
+	if state.Messages[0].Role != "user" || state.Messages[0].ContentHTML != "" {
+		t.Errorf("user message must not have rendered html: %+v", state.Messages[0])
+	}
+	if state.Messages[1].Role != "assistant" || !strings.Contains(state.Messages[1].ContentHTML, "<code>lr</code>") {
+		t.Errorf("assistant message missing rendered html: %+v", state.Messages[1])
+	}
+}
+
 func postJSON(t *testing.T, client *http.Client, endpoint string, payload any) *http.Response {
 	t.Helper()
 	b, err := json.Marshal(payload)

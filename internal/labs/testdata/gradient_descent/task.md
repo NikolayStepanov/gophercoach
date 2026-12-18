@@ -22,31 +22,34 @@ func Predict(X [][]float64, w []float64, b float64) []float64
 
 ## Формулы
 
-Для примера `i` предсказание модели:
+Для примера $i$ предсказание модели:
 
-```
-ŷ_i = Σ_j X_ij · w_j + b
-```
+$$
+\hat{y}_i = \sum_{j=1}^{d} X_{ij} \cdot w_j + b
+$$
 
-Среднеквадратичная ошибка (MSE) по `n` примерам:
+Среднеквадратичная ошибка (MSE) по $n$ примерам:
 
-```
-L(w, b) = (1 / n) · Σ_i (ŷ_i - y_i)²
-```
+$$
+L(w, b) = \frac{1}{n} \sum_{i=1}^{n} (\hat{y}_i - y_i)^2
+$$
 
 Градиенты функции потерь (усреднённые по всем примерам):
 
-```
-∂L/∂w_j = (2 / n) · Σ_i (ŷ_i - y_i) · X_ij
-∂L/∂b   = (2 / n) · Σ_i (ŷ_i - y_i)
-```
+$$
+\frac{\partial L}{\partial w_j} = \frac{2}{n} \sum_{i=1}^{n} (\hat{y}_i - y_i) \cdot X_{ij}
+$$
+
+$$
+\frac{\partial L}{\partial b} = \frac{2}{n} \sum_{i=1}^{n} (\hat{y}_i - y_i)
+$$
 
 Обновление параметров на каждой эпохе — **вычитание** градиента:
 
-```
-w_j := w_j - lr · ∂L/∂w_j
-b   := b   - lr · ∂L/∂b
-```
+$$
+w_j := w_j - \mathit{lr} \cdot \frac{\partial L}{\partial w_j}, \qquad
+b := b - \mathit{lr} \cdot \frac{\partial L}{\partial b}
+$$
 
 ## Граничные случаи
 

@@ -1,7 +1,6 @@
 package server
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"html/template"
@@ -46,7 +45,7 @@ func New(cfg *config.Config, store *storage.Store, orch *agent.Orchestrator, rep
 		reports:      reports,
 		verifier:     verifier,
 		tmpl:         tmpl,
-		md:           goldmark.New(),
+		md:           newMarkdownRenderer(),
 		loginLimiter: newRateLimiter(10, time.Minute),
 		apiLimiter:   newRateLimiter(120, time.Minute),
 		mux:          http.NewServeMux(),
@@ -99,14 +98,6 @@ func (s *Server) recoverPanic(next http.Handler) http.Handler {
 		}()
 		next.ServeHTTP(w, r)
 	})
-}
-
-func (s *Server) renderMarkdown(md string) template.HTML {
-	var buf bytes.Buffer
-	if err := s.md.Convert([]byte(md), &buf); err != nil {
-		return template.HTML("<pre>" + template.HTMLEscapeString(md) + "</pre>") // #nosec G203 -- escaped fallback
-	}
-	return template.HTML(buf.String()) // #nosec G203 -- goldmark escapes raw HTML by default
 }
 
 func decodeJSON(r *http.Request, v any) error {
