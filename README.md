@@ -141,7 +141,32 @@ make run-server
 
 В терминале бота введите `/start`, чтобы получить `SL-XXXXXX`. Симулятор запускается от имени студента `id=1001`; команда `/user <id> <имя>` переключает текущего пользователя (например, `/user 9999 Преподаватель`).
 
-> **Однопроцессный режим проверки ID:** если оставить `MAXBOT_INTERNAL_URL` пустым, `server` будет проверять существование `SL-XXXXXX` напрямую в SQLite-файле `MAXBOT_DB_PATH` в режиме «только чтение». В обычном режиме сервер обращается к внутреннему эндпоинту бота `GET /internal/codes/{code}` с заголовком `X-Internal-Token`.
+> **Проверка ID студента:** сервер обращается к внутреннему эндпоинту бота `GET /internal/codes/{code}` по адресу `MAXBOT_INTERNAL_URL` (по умолчанию `http://127.0.0.1:8081`) с заголовком `X-Internal-Token`, поэтому для входа в веб-интерфейс бот должен быть запущен. Прямое чтение SQLite-файла `MAXBOT_DB_PATH` в режиме «только чтение» используется только при явной передаче пустого `MaxBotInternalURL` в `server.NewCodeVerifier` (например, в тестах).
+
+### Изолированный стенд, smoke-тест и скриншоты
+
+В `scripts/` лежат вспомогательные скрипты для быстрой локальной проверки без Docker и без изменения ваших `./data`, `./results` и `.env`:
+
+```bash
+# Поднять изолированный стенд (порты 18080/18081, LLM_PROVIDER=mock, временные SQLite-базы)
+# Создаёт двух студентов (SL-XXXXXX) и преподавателя с MAX ID 9999; печатает коды и токен.
+make dev-up
+
+# Сквозная проверка API: вход студента, чат (Markdown + KaTeX), отправка wrong_sign.go и correct.go,
+# панель преподавателя, выставление оценки, генерация report.md и команда /report в боте.
+# Без --dir поднимает временный стенд на свободных портах и удаляет его после прогона.
+make smoke
+bash scripts/smoke.sh --dir /tmp/socratlab-dev.XXXXXX
+
+# Скриншоты страниц студента и преподавателя в headless Chrome (нужен установленный Chrome/Edge)
+make screenshots
+bash scripts/screenshot.sh --dir /tmp/socratlab-dev.XXXXXX --seed
+
+# Остановить стенд (путь напечатан в dev-up; --clean удаляет временный каталог)
+bash scripts/dev-down.sh --dir /tmp/socratlab-dev.XXXXXX --clean
+```
+
+Все скрипты используют `scripts/env.sh`, который восстанавливает пути кэша Go (`GOPATH`, `GOMODCACHE`, `GOCACHE`, `TEMP`), если они были удалены из окружения MSYS `make`.
 
 ## Настройка LLM
 
@@ -218,7 +243,7 @@ make check
 > - `golangci.yml` (корень) — строгий конфиг для разработчиков проекта. Не переименовывайте и не ослабляйте его; запускайте только с явным флагом `--config golangci.yml`.
 > - `configs/student_golangci.yml` — мягкий учебный конфиг (10 линтеров), применяемый раннером к решениям студентов.
 
-Полезные команды: `make fmt`, `make lint`, `make test`, `make build`, `make vuln`, `make docker-up`, `make docker-down`, `make clean`.
+Полезные команды: `make fmt`, `make lint`, `make test`, `make build`, `make vuln`, `make smoke`, `make dev-up`, `make dev-down`, `make screenshots`, `make docker-up`, `make docker-down`, `make clean`.
 
 ## Структура проекта
 
@@ -242,6 +267,6 @@ internal/
   web/               html/template, CSS, JS и локальные vendor-библиотеки CodeMirror, Highlight.js, KaTeX (embed.FS)
 materials/           методические материалы и критерии оценки
 samples/             образец итогового отчёта
-scripts/             скрипт полной проверки check.sh
+scripts/             check.sh, env.sh, изолированный стенд (dev-up/dev-down/dev_bot.py), smoke.sh и скриншоты (screenshot.sh, cdp_screenshot.py)
 testdata/            фикстуры решений для тестов раннера и агентов
 ```

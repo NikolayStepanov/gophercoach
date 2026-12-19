@@ -1,32 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Windows make (MSYS2/MinGW) strips USERPROFILE and LocalAppData from child processes.
-# Restore Go cache paths from HOME so both `make check` and `bash scripts/check.sh` work.
-to_native_path() {
-  if command -v cygpath >/dev/null 2>&1; then
-    cygpath -m "$1"
-  else
-    printf '%s' "$1"
-  fi
-}
-
-if [ -z "${TEMP:-}" ] && [ -d "$HOME/AppData/Local/Temp" ]; then
-  export TEMP="$(to_native_path "$HOME/AppData/Local/Temp")"
-  export TMP="$TEMP"
-fi
-if [ -z "${GOPATH:-}" ]; then
-  export GOPATH="$(to_native_path "$HOME/go")"
-fi
-if [ -z "${GOMODCACHE:-}" ]; then
-  export GOMODCACHE="$GOPATH/pkg/mod"
-fi
-if [ -z "${GOCACHE:-}" ]; then
-  export GOCACHE="$(to_native_path "$HOME/.cache/go-build")"
-fi
-if [ -z "${GOLANGCI_LINT_CACHE:-}" ]; then
-  export GOLANGCI_LINT_CACHE="$GOCACHE/golangci-lint"
-fi
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=env.sh
+. "$SCRIPT_DIR/env.sh"
 
 echo "==> Checking formatting (gofumpt)"
 unformatted=$(gofumpt -l .)
