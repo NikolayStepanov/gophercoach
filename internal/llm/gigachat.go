@@ -113,7 +113,7 @@ func (c *GigaChatClient) token(ctx context.Context) (string, error) {
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("GigaChat oauth request: %w", err)
+		return "", fmt.Errorf("GigaChat oauth request: %w", redactError(err, c.opts.AuthKey))
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -122,7 +122,7 @@ func (c *GigaChatClient) token(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("read GigaChat oauth response: %w", err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("GigaChat oauth failed (status %d): %s", resp.StatusCode, truncate(string(raw), 300))
+		return "", fmt.Errorf("GigaChat oauth failed (status %d): %s", resp.StatusCode, redactSecret(truncate(string(raw), 300), c.opts.AuthKey))
 	}
 
 	var tok gigaTokenResponse
@@ -168,7 +168,7 @@ func (c *GigaChatClient) Chat(ctx context.Context, messages []Message) (string, 
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("GigaChat chat request: %w", err)
+		return "", fmt.Errorf("GigaChat chat request: %w", redactError(err, token))
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -182,7 +182,7 @@ func (c *GigaChatClient) Chat(ctx context.Context, messages []Message) (string, 
 		return "", fmt.Errorf("decode GigaChat chat response (status %d): %w", resp.StatusCode, err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("GigaChat chat error (status %d): %s", resp.StatusCode, truncate(string(raw), 300))
+		return "", fmt.Errorf("GigaChat chat error (status %d): %s", resp.StatusCode, redactSecret(truncate(string(raw), 300), token))
 	}
 	if len(parsed.Choices) == 0 {
 		return "", fmt.Errorf("GigaChat returned no choices")

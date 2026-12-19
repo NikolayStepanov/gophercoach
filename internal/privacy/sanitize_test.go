@@ -35,3 +35,13 @@ func TestSanitizeCode(t *testing.T) {
 		t.Errorf("SanitizeCode left comments:\n%s", got)
 	}
 }
+
+func TestSanitizeAPIKeys(t *testing.T) {
+	input := "Мой ключ sk-proj-abcdef1234567890XYZ и sk-or-v1-0123456789abcdef не работает"
+	got := Sanitize(input)
+	for _, forbidden := range []string{"sk-proj-abcdef1234567890XYZ", "sk-or-v1-0123456789abcdef"} {
+		if strings.Contains(got, forbidden) {
+			t.Errorf("Sanitize left API key %q in %q", forbidden, got)
+		}
+	}
+}

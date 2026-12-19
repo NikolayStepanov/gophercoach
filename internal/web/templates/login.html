@@ -12,7 +12,19 @@
     <p class="subtitle">Практические занятия по алгоритмам ИИ на Go</p>
     <form method="post" action="/login">
       <label for="student_code">Идентификатор студента</label>
-      <input type="text" id="student_code" name="student_code" placeholder="SL-XXXXXX" required autocomplete="off" autofocus>
+      <input type="text" id="student_code" name="student_code" placeholder="SL-XXXXXX" value="{{.StudentCode}}" required autocomplete="off" autofocus>
+      {{if .MockMode}}
+        <p class="hint">Режим демонстрации: используется встроенный симулятор ИИ, API-ключ не требуется.</p>
+      {{else}}
+        <label for="provider">Провайдер ИИ</label>
+        <select id="provider" name="provider">
+          <option value="gigachat" {{if eq .Provider "gigachat"}}selected{{end}}>GigaChat (Сбер)</option>
+          <option value="openai" {{if eq .Provider "openai"}}selected{{end}}>OpenAI-совместимый API</option>
+        </select>
+        <label for="api_key">Ваш API-ключ</label>
+        <input type="password" id="api_key" name="api_key" placeholder="Вставьте ключ провайдера" required autocomplete="off">
+        <p class="hint">Для GigaChat — Basic-ключ авторизации из Sber Studio; для OpenAI-совместимого API — ключ OpenAI, DeepSeek, OpenRouter, Kimi и т.п. Ключ хранится только в зашифрованной cookie вашей сессии: он не записывается в базу данных, отчёты и логи.</p>
+      {{end}}
       {{if .Error}}<p class="error-text">{{.Error}}</p>{{end}}
       <button type="submit" class="btn btn-primary">Войти</button>
     </form>

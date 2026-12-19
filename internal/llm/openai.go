@@ -67,7 +67,7 @@ func (c *OpenAIClient) Chat(ctx context.Context, messages []Message) (string, er
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("openai request: %w", err)
+		return "", fmt.Errorf("openai request: %w", redactError(err, c.apiKey))
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -82,7 +82,7 @@ func (c *OpenAIClient) Chat(ctx context.Context, messages []Message) (string, er
 	}
 	if resp.StatusCode != http.StatusOK {
 		if parsed.Error != nil {
-			return "", fmt.Errorf("openai error (status %d): %s", resp.StatusCode, parsed.Error.Message)
+			return "", fmt.Errorf("openai error (status %d): %s", resp.StatusCode, redactSecret(parsed.Error.Message, c.apiKey))
 		}
 		return "", fmt.Errorf("openai unexpected status %d", resp.StatusCode)
 	}

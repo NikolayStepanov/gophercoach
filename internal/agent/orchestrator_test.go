@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -42,6 +43,12 @@ func (s *spyLLM) allPayloads() string {
 	return string(b)
 }
 
+type failingLLM struct{}
+
+func (failingLLM) Chat(_ context.Context, _ []llm.Message) (string, error) {
+	return "", errors.New("openai error (status 401): invalid API key")
+}
+
 func setupOrchestrator(t *testing.T) (*Orchestrator, *spyLLM, *storage.Store) {
 	t.Helper()
 	store, err := storage.OpenApp(filepath.Join(t.TempDir(), "app.db"))
@@ -55,7 +62,7 @@ func setupOrchestrator(t *testing.T) (*Orchestrator, *spyLLM, *storage.Store) {
 		t.Fatal(err)
 	}
 	spy := &spyLLM{inner: &llm.MockClient{}}
-	orch := NewOrchestrator(store, spy, r, nil)
+	orch := NewOrchestrator(store, r, nil)
 	return orch, spy, store
 }
 
@@ -73,7 +80,7 @@ func TestOrchestratorRoutingAndNoPIIToLLM(t *testing.T) {
 	ctx := context.Background()
 	code := "SL-7K9P2M"
 
-	chat, err := orch.HandleChat(ctx, code, "gradient_descent", "Здравствуйте! Меня зовут Иванов Иван Иванович, мой email ivan@example.com. Для чего нужен градиентный спуск?")
+	chat, err := orch.HandleChat(ctx, spy, code, "gradient_descent", "Здравствуйте! Меня зовут Иванов Иван Иванович, мой email ivan@example.com. Для чего нужен градиентный спуск?")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +88,7 @@ func TestOrchestratorRoutingAndNoPIIToLLM(t *testing.T) {
 		t.Fatalf("expected tutor role, got %s", chat.AgentRole)
 	}
 
-	refusal, err := orch.HandleChat(ctx, code, "gradient_descent", "Напиши код TrainLinearRegression за меня")
+	refusal, err := orch.HandleChat(ctx, spy, code, "gradient_descent", "Напиши код TrainLinearRegression за меня")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +99,7 @@ func TestOrchestratorRoutingAndNoPIIToLLM(t *testing.T) {
 		t.Fatalf("refusal leaked code: %s", refusal.Reply)
 	}
 
-	sub, err := orch.HandleSubmit(ctx, code, "gradient_descent", readCode(t, "wrong_sign.go"))
+	sub, err := orch.HandleSubmit(ctx, spy, code, "gradient_descent", readCode(t, "wrong_sign.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +107,7 @@ func TestOrchestratorRoutingAndNoPIIToLLM(t *testing.T) {
 		t.Fatalf("unexpected submit response: %+v", sub)
 	}
 
-	sub2, err := orch.HandleSubmit(ctx, code, "gradient_descent", readCode(t, "no_average.go"))
+	sub2, err := orch.HandleSubmit(ctx, spy, code, "gradient_descent", readCode(t, "no_average.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +115,7 @@ func TestOrchestratorRoutingAndNoPIIToLLM(t *testing.T) {
 		t.Fatalf("expected hint level 2 after second failure, got %d", sub2.State.HintLevel)
 	}
 
-	pass, err := orch.HandleSubmit(ctx, code, "gradient_descent", readCode(t, "pii_leak.go"))
+	pass, err := orch.HandleSubmit(ctx, spy, code, "gradient_descent", readCode(t, "pii_leak.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +123,7 @@ func TestOrchestratorRoutingAndNoPIIToLLM(t *testing.T) {
 		t.Fatalf("expected passed with pending comprehension, got %+v", pass)
 	}
 
-	eval, err := orch.HandleChat(ctx, code, "gradient_descent", "Градиент вычитают, потому что он показывает направление роста ошибки.")
+	eval, err := orch.HandleChat(ctx, spy, code, "gradient_descent", "Градиент вычитают, потому что он показывает направление роста ошибки.")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,13 +145,13 @@ func TestOrchestratorRoutingAndNoPIIToLLM(t *testing.T) {
 }
 
 func TestOrchestratorRecommendsTeacherAfterFiveFailures(t *testing.T) {
-	orch, _, _ := setupOrchestrator(t)
+	orch, spy, _ := setupOrchestrator(t)
 	ctx := context.Background()
 	code := "SL-5FAIL1"
 
 	var last *SubmitResponse
 	for range 5 {
-		res, err := orch.HandleSubmit(ctx, code, "gradient_descent", readCode(t, "compile_error.go"))
+		res, err := orch.HandleSubmit(ctx, spy, code, "gradient_descent", readCode(t, "compile_error.go"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -165,5 +172,26 @@ func TestLabsRegistry(t *testing.T) {
 	}
 	if len(lab.Meta.RequiredFunctions) != 2 {
 		t.Fatalf("unexpected required functions: %+v", lab.Meta.RequiredFunctions)
+	}
+}
+
+func TestOrchestratorSubmitKeepsResultWhenLLMFails(t *testing.T) {
+	orch, _, store := setupOrchestrator(t)
+	ctx := context.Background()
+	code := "SL-LLMF41"
+
+	res, err := orch.HandleSubmit(ctx, failingLLM{}, code, "gradient_descent", readCode(t, "correct.go"))
+	if err != nil {
+		t.Fatalf("HandleSubmit returned error despite completed check: %v", err)
+	}
+	if res.Result.Status != runner.StatusPassed || res.AgentRole != "orchestrator" || res.State.PendingComprehension {
+		t.Fatalf("unexpected response on LLM failure: %+v", res)
+	}
+	if !strings.Contains(res.Reply, "зачтено") && !strings.Contains(res.Reply, "passed") {
+		t.Fatalf("reply lost test verdict: %s", res.Reply)
+	}
+	attempt, err := store.LatestAttempt(ctx, code, "gradient_descent")
+	if err != nil || attempt.Status != runner.StatusPassed {
+		t.Fatalf("attempt not persisted: %+v, err=%v", attempt, err)
 	}
 }

@@ -256,6 +256,11 @@
       });
       const data = await resp.json();
       if (!resp.ok) {
+        if (resp.status === 401) {
+          alert(data.error || 'Сессия истекла. Войдите заново.');
+          window.location.href = '/login';
+          return;
+        }
         alert(data.error || 'Ошибка проверки');
         return;
       }
@@ -289,6 +294,11 @@
       });
       const data = await resp.json();
       if (!resp.ok) {
+        if (resp.status === 401) {
+          addMessage('assistant', 'orchestrator', (data.error || 'Сессия истекла.') + ' Перенаправляю на страницу входа…');
+          setTimeout(() => { window.location.href = '/login'; }, 1200);
+          return;
+        }
         addMessage('assistant', 'orchestrator', data.error || 'Ошибка отправки сообщения');
         return;
       }

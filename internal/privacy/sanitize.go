@@ -19,6 +19,7 @@ var (
 	reUnixPath    = regexp.MustCompile(`/(?:home|Users)/[^/\s"']+`)
 	reFIO         = regexp.MustCompile(`[А-ЯЁ][а-яё]+\s+[А-ЯЁ][а-яё]+\s+[А-ЯЁ][а-яё]+(?:вич|вна|ич|на)`)
 	reLabeledName = regexp.MustCompile(`(?i)(студент|фио|ученик|автор)\s*:\s*[А-ЯЁ][а-яё]+(?:\s+[А-ЯЁ][а-яё]+){0,2}`)
+	reAPIKey      = regexp.MustCompile(`\b(?:sk-(?:or-v1-)?[A-Za-z0-9_-]{16,}|sk-proj-[A-Za-z0-9_-]{16,})\b`)
 )
 
 // Sanitize маскирует персональные данные и учебные идентификаторы в произвольном тексте.
@@ -28,6 +29,7 @@ func Sanitize(text string) string {
 	}
 	s := text
 	s = reStudentCode.ReplaceAllString(s, "[STUDENT_ID]")
+	s = reAPIKey.ReplaceAllString(s, "[API_KEY]")
 	s = reEmail.ReplaceAllString(s, "[EMAIL]")
 	s = rePhone.ReplaceAllString(s, " [PHONE]")
 	s = reWinPath.ReplaceAllString(s, `[USER_PATH]`)

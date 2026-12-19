@@ -13,6 +13,7 @@ import (
 
 	"socratlab/internal/agent"
 	"socratlab/internal/config"
+	"socratlab/internal/llm"
 	"socratlab/internal/report"
 	"socratlab/internal/storage"
 	"socratlab/internal/web"
@@ -23,6 +24,7 @@ type Server struct {
 	cfg          *config.Config
 	store        *storage.Store
 	orch         *agent.Orchestrator
+	llmFactory   *llm.SessionFactory
 	reports      *report.Generator
 	verifier     CodeVerifier
 	tmpl         *template.Template
@@ -33,15 +35,22 @@ type Server struct {
 }
 
 // New создаёт HTTP-сервер приложения и регистрирует маршруты.
-func New(cfg *config.Config, store *storage.Store, orch *agent.Orchestrator, reports *report.Generator, verifier CodeVerifier) (*Server, error) {
+func New(
+	cfg *config.Config, store *storage.Store, orch *agent.Orchestrator,
+	llmFactory *llm.SessionFactory, reports *report.Generator, verifier CodeVerifier,
+) (*Server, error) {
 	tmpl, err := template.ParseFS(web.FS, "templates/*.html")
 	if err != nil {
 		return nil, fmt.Errorf("parse templates: %w", err)
+	}
+	if llmFactory == nil {
+		llmFactory = llm.NewSessionFactory(cfg)
 	}
 	s := &Server{
 		cfg:          cfg,
 		store:        store,
 		orch:         orch,
+		llmFactory:   llmFactory,
 		reports:      reports,
 		verifier:     verifier,
 		tmpl:         tmpl,

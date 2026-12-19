@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -28,11 +30,17 @@ type e2eEnv struct {
 	maxStore   *storage.MaxBotStore
 	appStore   *storage.Store
 	appURL     string
+	dbPath     string
 	resultsDir string
 	client     *http.Client
 }
 
 func setupE2E(t *testing.T) *e2eEnv {
+	t.Helper()
+	return setupE2EWithConfig(t, nil)
+}
+
+func setupE2EWithConfig(t *testing.T, cfg *config.Config) *e2eEnv {
 	t.Helper()
 	tmp := t.TempDir()
 	ctx := context.Background()
@@ -46,7 +54,8 @@ func setupE2E(t *testing.T) *e2eEnv {
 	botSrv := httptest.NewServer(maxbot.NewInternalHandler(maxStore, "internal-secret"))
 	t.Cleanup(botSrv.Close)
 
-	appStore, err := storage.OpenApp(filepath.Join(tmp, "app.db"))
+	dbPath := filepath.Join(tmp, "app.db")
+	appStore, err := storage.OpenApp(dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,42 +67,47 @@ func setupE2E(t *testing.T) *e2eEnv {
 	}
 	resultsDir := filepath.Join(tmp, "results")
 	reports := report.NewGenerator(appStore, resultsDir)
-	orch := agent.NewOrchestrator(appStore, &llm.MockClient{}, r, func(ctx context.Context, studentCode, labID string) {
+	orch := agent.NewOrchestrator(appStore, r, func(ctx context.Context, studentCode, labID string) {
 		if repErr := reports.Generate(ctx, studentCode, labID); repErr != nil {
 			t.Errorf("generate report: %v", repErr)
 		}
 	})
 
-	cfg := &config.Config{
-		SessionSecret:    "test-session-secret",
-		TeacherToken:     "test-teacher-token",
-		InternalAPIToken: "internal-secret",
+	if cfg == nil {
+		cfg = &config.Config{
+			SessionSecret:    "test-session-secret",
+			TeacherToken:     "test-teacher-token",
+			InternalAPIToken: "internal-secret",
+			LLMProvider:      "mock",
+		}
 	}
+	llmFactory := llm.NewSessionFactory(cfg)
 	verifier, err := NewCodeVerifier(botSrv.URL, "internal-secret", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv, err := New(cfg, appStore, orch, reports, verifier)
+	srv, err := New(cfg, appStore, orch, llmFactory, reports, verifier)
 	if err != nil {
 		t.Fatal(err)
 	}
 	appSrv := httptest.NewServer(srv.Handler())
 	t.Cleanup(appSrv.Close)
 
-	jar, err := cookiejar.New(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	noRedirect := func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }
-
 	return &e2eEnv{
 		ctx:        ctx,
 		maxStore:   maxStore,
 		appStore:   appStore,
 		appURL:     appSrv.URL,
+		dbPath:     dbPath,
 		resultsDir: resultsDir,
-		client:     &http.Client{Jar: jar, CheckRedirect: noRedirect},
+		client:     newCookieClient(),
 	}
+}
+
+func newCookieClient() *http.Client {
+	jar, _ := cookiejar.New(nil)
+	noRedirect := func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }
+	return &http.Client{Jar: jar, CheckRedirect: noRedirect}
 }
 
 func (e *e2eEnv) issueAndLogin(t *testing.T) string {
@@ -242,9 +256,20 @@ func TestTeacherGradingAndInternalSummary(t *testing.T) {
 
 func TestLabPageAndChatRendering(t *testing.T) {
 	env := setupE2E(t)
+
+	resp, err := env.client.Get(env.appURL + "/login")
+	if err != nil {
+		t.Fatal(err)
+	}
+	loginRaw, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if strings.Contains(string(loginRaw), `name="api_key"`) || !strings.Contains(string(loginRaw), "симулятор ИИ") {
+		t.Fatalf("mock login page should not ask for API key: %s", loginRaw)
+	}
+
 	env.issueAndLogin(t)
 
-	resp, err := env.client.Get(env.appURL + "/")
+	resp, err = env.client.Get(env.appURL + "/")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -311,6 +336,193 @@ func TestLabPageAndChatRendering(t *testing.T) {
 	if state.Messages[1].Role != "assistant" || !strings.Contains(state.Messages[1].ContentHTML, "<code>lr</code>") {
 		t.Errorf("assistant message missing rendered html: %+v", state.Messages[1])
 	}
+}
+
+func newFakeOpenAIServer(t *testing.T, keys ...string) (*httptest.Server, *[]string, *sync.Mutex) {
+	t.Helper()
+	var mu sync.Mutex
+	var chatAuths []string
+	allowed := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		allowed["Bearer "+k] = true
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth := r.Header.Get("Authorization")
+		switch r.URL.Path {
+		case "/models":
+			if !allowed[auth] {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+		case "/chat/completions":
+			mu.Lock()
+			chatAuths = append(chatAuths, auth)
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"choices": []map[string]any{
+					{"message": map[string]string{"role": "assistant", "content": "Проверь знак перед градиентом."}},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv, &chatAuths, &mu
+}
+
+func postLogin(t *testing.T, client *http.Client, appURL string, form url.Values) *http.Response {
+	t.Helper()
+	resp, err := client.PostForm(appURL+"/login", form)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp
+}
+
+func assertNoSecretsOnDisk(t *testing.T, env *e2eEnv, secrets ...string) {
+	t.Helper()
+	for _, path := range []string{env.dbPath, env.dbPath + "-wal"} {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			t.Fatal(err)
+		}
+		for _, secret := range secrets {
+			if bytes.Contains(raw, []byte(secret)) {
+				t.Fatalf("API key %q persisted in %s", secret, path)
+			}
+		}
+	}
+}
+
+func TestStudentAPIKeySessions(t *testing.T) {
+	const (
+		key1 = "sk-student-one-secret-key-1111111111"
+		key2 = "sk-student-two-secret-key-2222222222"
+	)
+	upstream, chatAuths, mu := newFakeOpenAIServer(t, key1, key2)
+	env := setupE2EWithConfig(t, &config.Config{
+		SessionSecret:    "test-session-secret",
+		TeacherToken:     "test-teacher-token",
+		InternalAPIToken: "internal-secret",
+		LLMProvider:      "openai",
+		OpenAIBaseURL:    upstream.URL,
+		OpenAIModel:      "test-model",
+	})
+
+	b1, err := env.maxStore.GetOrCreate(env.ctx, 2001, "s1", "Студент Один")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b2, err := env.maxStore.GetOrCreate(env.ctx, 2002, "s2", "Студент Два")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client1 := newCookieClient()
+	client2 := newCookieClient()
+
+	resp, err := client1.Get(env.appURL + "/login")
+	if err != nil {
+		t.Fatal(err)
+	}
+	loginPage, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if !strings.Contains(string(loginPage), `name="api_key"`) || !strings.Contains(string(loginPage), `value="gigachat"`) {
+		t.Fatalf("login page missing provider/key fields: %s", loginPage)
+	}
+
+	resp = postLogin(t, client1, env.appURL, url.Values{"student_code": {b1.StudentCode}, "provider": {"openai"}})
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("login without key got %d, want 400", resp.StatusCode)
+	}
+
+	resp = postLogin(t, client1, env.appURL, url.Values{
+		"student_code": {b1.StudentCode}, "provider": {"openai"}, "api_key": {"sk-wrong-key-000000000000"},
+	})
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("login with rejected key got %d, want 401", resp.StatusCode)
+	}
+
+	for _, tc := range []struct {
+		client *http.Client
+		code   string
+		key    string
+	}{{client1, b1.StudentCode, key1}, {client2, b2.StudentCode, key2}} {
+		resp = postLogin(t, tc.client, env.appURL, url.Values{
+			"student_code": {tc.code}, "provider": {"openai"}, "api_key": {tc.key},
+		})
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusSeeOther {
+			t.Fatalf("valid login got %d, want 303", resp.StatusCode)
+		}
+		var found bool
+		for _, c := range resp.Cookies() {
+			if c.Name == llmCookie {
+				found = true
+				if !c.HttpOnly || strings.Contains(c.Value, tc.key) {
+					t.Fatalf("llm cookie must be HttpOnly and encrypted: %+v", c)
+				}
+			}
+		}
+		if !found {
+			t.Fatal("llm cookie not set")
+		}
+	}
+
+	resp = postJSON(t, client1, env.appURL+"/api/v1/labs/gradient_descent/chat", map[string]string{"message": "Объясни знак градиента"})
+	_ = resp.Body.Close()
+	resp = postJSON(t, client2, env.appURL+"/api/v1/labs/gradient_descent/chat", map[string]string{"message": "Объясни скорость обучения"})
+	_ = resp.Body.Close()
+
+	mu.Lock()
+	wantAuths := []string{"Bearer " + key1, "Bearer " + key1, "Bearer " + key2, "Bearer " + key2}
+	if len(*chatAuths) != len(wantAuths) {
+		t.Fatalf("got %d upstream chat calls, want %d", len(*chatAuths), len(wantAuths))
+	}
+	for i, want := range wantAuths {
+		if (*chatAuths)[i] != want {
+			t.Fatalf("call %d used %q, want %q", i, (*chatAuths)[i], want)
+		}
+	}
+	mu.Unlock()
+
+	u1, _ := url.Parse(env.appURL)
+	cookies := client1.Jar.Cookies(u1)
+	for i := range cookies {
+		if cookies[i].Name == llmCookie {
+			cookies[i].Value = cookies[i].Value[:len(cookies[i].Value)-2] + "AA"
+		}
+	}
+	client1.Jar.SetCookies(u1, cookies)
+	resp, err = client1.Post(env.appURL+"/api/v1/labs/gradient_descent/chat", "application/json", strings.NewReader(`{"message":"привет"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("tampered llm cookie got %d, want 401", resp.StatusCode)
+	}
+
+	resp, err = client2.PostForm(env.appURL+"/logout", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	u2, _ := url.Parse(env.appURL)
+	for _, c := range client2.Jar.Cookies(u2) {
+		if c.Name == llmCookie && c.Value != "" {
+			t.Fatalf("logout did not clear llm cookie: %+v", c)
+		}
+	}
+
+	assertNoSecretsOnDisk(t, env, key1, key2)
 }
 
 func postJSON(t *testing.T, client *http.Client, endpoint string, payload any) *http.Response {

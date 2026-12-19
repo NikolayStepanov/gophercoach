@@ -165,7 +165,7 @@ body.lab-page {
 .login-card h1 { margin-top: 0; }
 .subtitle, .hint, .muted { color: var(--muted); font-size: 0.9rem; }
 .login-card label { display: block; margin-bottom: 0.35rem; font-weight: 600; font-size: 0.9rem; }
-.login-card input { width: 100%; padding: 0.55rem; border: 1px solid var(--border); border-radius: 6px; margin-bottom: 0.75rem; font-size: 1rem; }
+.login-card input, .login-card select { width: 100%; padding: 0.55rem; border: 1px solid var(--border); border-radius: 6px; margin-bottom: 0.75rem; font-size: 1rem; background: #fff; box-sizing: border-box; }
 .login-card .btn { width: 100%; }
 .error-text { color: var(--red); font-size: 0.88rem; }
 

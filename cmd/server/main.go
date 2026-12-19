@@ -51,13 +51,10 @@ func run() error {
 		return fmt.Errorf("init runner: %w", err)
 	}
 
-	llmClient, err := llm.New(cfg)
-	if err != nil {
-		return fmt.Errorf("init llm client: %w", err)
-	}
+	llmFactory := llm.NewSessionFactory(cfg)
 
 	reports := report.NewGenerator(store, cfg.ResultsDir)
-	orch := agent.NewOrchestrator(store, llmClient, r, func(ctx context.Context, studentCode, labID string) {
+	orch := agent.NewOrchestrator(store, r, func(ctx context.Context, studentCode, labID string) {
 		if repErr := reports.Generate(ctx, studentCode, labID); repErr != nil {
 			slog.Error("generate report failed", "student_code", studentCode, "lab_id", labID, "error", repErr)
 		}
@@ -68,7 +65,7 @@ func run() error {
 		return fmt.Errorf("init code verifier: %w", err)
 	}
 
-	srv, err := server.New(cfg, store, orch, reports, verifier)
+	srv, err := server.New(cfg, store, orch, llmFactory, reports, verifier)
 	if err != nil {
 		return fmt.Errorf("init http server: %w", err)
 	}

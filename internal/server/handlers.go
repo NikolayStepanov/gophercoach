@@ -1,58 +1,131 @@
 package server
 
 import (
+	"context"
 	"crypto/subtle"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
 
+	"socratlab/internal/agent"
 	"socratlab/internal/labs"
+	"socratlab/internal/llm"
 	"socratlab/internal/runner"
 	"socratlab/internal/storage"
 )
+
+const sessionTTL = 24 * time.Hour
 
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
+func (s *Server) mockMode() bool {
+	return s.llmFactory.DefaultProvider() == llm.ProviderMock
+}
+
+func (s *Server) defaultRealProvider() string {
+	p := s.llmFactory.DefaultProvider()
+	if p != llm.ProviderGigaChat && p != llm.ProviderOpenAI {
+		return llm.ProviderGigaChat
+	}
+	return p
+}
+
+func (s *Server) renderLogin(w http.ResponseWriter, status int, studentCode, provider, errMsg string) {
+	if provider != llm.ProviderGigaChat && provider != llm.ProviderOpenAI {
+		provider = s.defaultRealProvider()
+	}
+	w.WriteHeader(status)
+	_ = s.tmpl.ExecuteTemplate(w, "login.html", map[string]any{
+		"Error":       errMsg,
+		"StudentCode": studentCode,
+		"Provider":    provider,
+		"MockMode":    s.mockMode(),
+	})
+}
+
 func (s *Server) handleLoginPage(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.currentStudent(r); ok {
+	if _, ok := s.currentStudent(r); ok && (s.mockMode() || s.hasValidLLMCookie(r)) {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
-	_ = s.tmpl.ExecuteTemplate(w, "login.html", map[string]string{"Error": ""})
+	s.renderLogin(w, http.StatusOK, "", "", "")
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	code := strings.ToUpper(strings.TrimSpace(r.FormValue("student_code")))
+	provider := llm.NormalizeProvider(r.FormValue("provider"))
+	if provider == llm.ProviderMock {
+		provider = s.defaultRealProvider()
+	}
 	if !storage.CodeRegexp.MatchString(code) {
-		w.WriteHeader(http.StatusBadRequest)
-		_ = s.tmpl.ExecuteTemplate(w, "login.html", map[string]string{"Error": "Неверный формат идентификатора. Ожидается SL-XXXXXX."})
+		s.renderLogin(w, http.StatusBadRequest, code, provider, "Неверный формат идентификатора. Ожидается SL-XXXXXX.")
 		return
 	}
 	ok, err := s.verifier.Verify(r.Context(), code)
 	if err != nil {
-		w.WriteHeader(http.StatusServiceUnavailable)
-		_ = s.tmpl.ExecuteTemplate(w, "login.html", map[string]string{"Error": "Сервис идентификации временно недоступен. Убедитесь, что MAX-бот запущен."})
+		s.renderLogin(w, http.StatusServiceUnavailable, code, provider, "Сервис идентификации временно недоступен. Убедитесь, что MAX-бот запущен.")
 		return
 	}
 	if !ok {
-		w.WriteHeader(http.StatusForbidden)
-		_ = s.tmpl.ExecuteTemplate(w, "login.html", map[string]string{"Error": "Идентификатор не выдан ботом MAX. Получите его командой /start."})
+		s.renderLogin(w, http.StatusForbidden, code, provider, "Идентификатор не выдан ботом MAX. Получите его командой /start.")
 		return
 	}
+
+	creds := llm.Credentials{Provider: llm.ProviderMock}
+	if !s.mockMode() {
+		creds = llm.Credentials{Provider: provider, APIKey: strings.TrimSpace(r.FormValue("api_key"))}
+		if status, msg := s.validateStudentKey(r.Context(), creds); msg != "" {
+			s.renderLogin(w, status, code, provider, msg)
+			return
+		}
+	}
+
 	if err := s.store.EnsureStudent(r.Context(), code); err != nil {
 		writeError(w, http.StatusInternalServerError, "Ошибка сохранения студента")
 		return
 	}
-	token := signValue(s.cfg.SessionSecret, code, time.Now().Add(24*time.Hour))
-	setCookie(w, r, sessionCookie, token, 86400)
+	exp := time.Now().Add(sessionTTL)
+	setCookie(w, r, sessionCookie, signValue(s.cfg.SessionSecret, code, exp), int(sessionTTL.Seconds()))
+	if s.mockMode() {
+		clearCookie(w, r, llmCookie)
+	} else {
+		sealed, sealErr := sealLLMCredentials(s.cfg.SessionSecret, creds.Provider, creds.APIKey, exp)
+		if sealErr != nil {
+			slog.Error("seal llm credentials failed", "error", sealErr)
+			writeError(w, http.StatusInternalServerError, "Ошибка создания сессии")
+			return
+		}
+		setCookie(w, r, llmCookie, sealed, int(sessionTTL.Seconds()))
+	}
 	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+func (s *Server) validateStudentKey(ctx context.Context, creds llm.Credentials) (status int, msg string) {
+	if err := creds.Validate(); err != nil {
+		if errors.Is(err, llm.ErrMissingAPIKey) {
+			return http.StatusBadRequest, "Введите ваш API-ключ для работы с ИИ-агентом."
+		}
+		return http.StatusBadRequest, "Некорректный формат API-ключа: без пробелов и переносов строк, до 512 символов."
+	}
+	checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := s.llmFactory.Validate(checkCtx, creds); err != nil {
+		slog.Warn("student api key validation failed", "provider", creds.Provider, "error", err)
+		if errors.Is(err, llm.ErrInvalidAPIKey) {
+			return http.StatusUnauthorized, "Провайдер отклонил API-ключ. Проверьте ключ и попробуйте снова."
+		}
+		return http.StatusBadGateway, "Не удалось проверить API-ключ у провайдера. Попробуйте ещё раз через минуту."
+	}
+	return http.StatusOK, ""
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	clearCookie(w, r, sessionCookie)
+	clearCookie(w, r, llmCookie)
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }
 
@@ -127,7 +200,7 @@ type chatMessageView struct {
 }
 
 func (s *Server) handleSubmit(w http.ResponseWriter, r *http.Request) {
-	student, ok := s.requireStudentAPI(w, r)
+	student, client, ok := s.requireStudentLLM(w, r)
 	if !ok {
 		return
 	}
@@ -139,7 +212,7 @@ func (s *Server) handleSubmit(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "Некорректный запрос или превышен лимит размера")
 		return
 	}
-	resp, err := s.orch.HandleSubmit(r.Context(), student, r.PathValue("id"), req.Code)
+	resp, err := s.orch.HandleSubmit(r.Context(), client, student, r.PathValue("id"), req.Code)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -155,7 +228,7 @@ func (s *Server) handleSubmit(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
-	student, ok := s.requireStudentAPI(w, r)
+	student, client, ok := s.requireStudentLLM(w, r)
 	if !ok {
 		return
 	}
@@ -167,9 +240,18 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "Некорректный запрос")
 		return
 	}
-	resp, err := s.orch.HandleChat(r.Context(), student, r.PathValue("id"), req.Message)
+	if strings.TrimSpace(req.Message) == "" {
+		writeError(w, http.StatusBadRequest, "Сообщение не должно быть пустым")
+		return
+	}
+	if len(req.Message) > agent.MaxChatMessageLen {
+		writeError(w, http.StatusBadRequest, "Сообщение слишком длинное")
+		return
+	}
+	resp, err := s.orch.HandleChat(r.Context(), client, student, r.PathValue("id"), req.Message)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		slog.Warn("handle chat failed", "lab_id", r.PathValue("id"), "error", err)
+		writeError(w, http.StatusBadGateway, "Не удалось получить ответ ИИ-агента. Попробуйте позже или войдите заново с другим ключом.")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -295,6 +377,49 @@ func (s *Server) requireStudentAPI(w http.ResponseWriter, r *http.Request) (stri
 		return "", false
 	}
 	return student, true
+}
+
+func (s *Server) hasValidLLMCookie(r *http.Request) bool {
+	cookie, err := r.Cookie(llmCookie)
+	if err != nil {
+		return false
+	}
+	provider, apiKey, err := openLLMCredentials(s.cfg.SessionSecret, cookie.Value)
+	if err != nil {
+		return false
+	}
+	return (llm.Credentials{Provider: provider, APIKey: apiKey}).Validate() == nil
+}
+
+func (s *Server) requireStudentLLM(w http.ResponseWriter, r *http.Request) (string, llm.Client, bool) {
+	student, ok := s.requireStudentAPI(w, r)
+	if !ok {
+		return "", nil, false
+	}
+	if s.mockMode() {
+		client, err := s.llmFactory.Client(llm.Credentials{Provider: llm.ProviderMock})
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "Ошибка инициализации ИИ")
+			return "", nil, false
+		}
+		return student, client, true
+	}
+	cookie, err := r.Cookie(llmCookie)
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, "Сессия API-ключа не задана. Войдите заново.")
+		return "", nil, false
+	}
+	provider, apiKey, err := openLLMCredentials(s.cfg.SessionSecret, cookie.Value)
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, "Сессия API-ключа истекла. Войдите заново.")
+		return "", nil, false
+	}
+	client, err := s.llmFactory.Client(llm.Credentials{Provider: provider, APIKey: apiKey})
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, "Сессия API-ключа недействительна. Войдите заново.")
+		return "", nil, false
+	}
+	return student, client, true
 }
 
 func (s *Server) isTeacher(r *http.Request) bool {
