@@ -36,6 +36,10 @@ FROM alpine:3.21 AS maxbot
 
 RUN apk add --no-cache ca-certificates && adduser -D -u 10001 app
 
+# Корневой сертификат Минцифры: platform-api2.max.ru им не подписан в стандартных Alpine-образах.
+COPY configs/certs/russian_trusted_root_ca.pem /usr/local/share/ca-certificates/russian_trusted_root_ca.crt
+RUN update-ca-certificates
+
 WORKDIR /app
 COPY --from=build /out/maxbot /app/maxbot
 

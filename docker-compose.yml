@@ -5,7 +5,7 @@ services:
       context: .
       target: server
     ports:
-      - "${SERVER_PORT:-8080}:8080"
+      - "${SERVER_BIND:-127.0.0.1}:${SERVER_PORT:-8080}:8080"
     env_file:
       - path: .env
         required: false
@@ -55,8 +55,14 @@ services:
       MAX_BOT_TOKEN: "${MAX_BOT_TOKEN:-}"
       MAXBOT_DB_PATH: "/app/data/maxbot.db"
       MAXBOT_INTERNAL_ADDR: "0.0.0.0:8081"
+      MAXBOT_WEBHOOK_ADDR: "0.0.0.0:8082"
+      MAX_WEBHOOK_URL: "${MAX_WEBHOOK_URL:-}"
+      MAX_WEBHOOK_SECRET: "${MAX_WEBHOOK_SECRET:-}"
+      MAX_ROOT_CA_PATH: "${MAX_ROOT_CA_PATH:-/usr/local/share/ca-certificates/russian_trusted_root_ca.crt}"
       SERVER_INTERNAL_URL: "http://server:8080"
       TEACHER_MAX_IDS: "${TEACHER_MAX_IDS:-}"
+    ports:
+      - "${MAXBOT_BIND:-127.0.0.1}:8082:8082"
     volumes:
       - maxbot-data:/app/data
     depends_on:

@@ -15,6 +15,7 @@
 - [Локальный запуск без Docker](#локальный-запуск-без-docker)
 - [Настройка LLM](#настройка-llm)
 - [Подключение реального бота MAX](#подключение-реального-бота-max)
+- [Деплой на продакшен-сервер](#деплой-на-продакшен-сервер)
 - [Как устроена проверка и мультиагентная система](#как-устроена-проверка-и-мультиагентная-система)
 - [Добавление новой лабораторной работы](#добавление-новой-лабораторной-работы)
 - [Проверка качества кода](#проверка-качества-кода)
@@ -190,7 +191,7 @@ bash scripts/dev-down.sh --dir /tmp/socratlab-dev.XXXXXX --clean
 
 ## Подключение реального бота MAX
 
-1. Зарегистрируйте бота через кабинет разработчика MAX (`business.max.ru`) или официальный `@MasterBot` в MAX и получите токен бота.
+1. Зарегистрируйте бота через кабинет разработчика MAX (`business.max.ru`) и получите токен бота.
 2. Укажите в `.env`:
 
    ```dotenv
@@ -200,9 +201,46 @@ bash scripts/dev-down.sh --dir /tmp/socratlab-dev.XXXXXX --clean
    ```
 
    `TEACHER_MAX_IDS` — числовые ID пользователей MAX, которым разрешены команды `/who` и `/report`.
+3. Сертификат Минцифры. Хост API MAX (`platform-api2.max.ru`) подписан корневым сертификатом Минцифры, которому не доверяют стандартные Docker-образы и свежие ОС. В образ `maxbot` встроен `configs/certs/russian_trusted_root_ca.pem`; для локального запуска задайте `MAX_ROOT_CA_PATH=configs/certs/russian_trusted_root_ca.pem`. Проверку TLS отключать нельзя — только добавлять доверенный корень.
+4. Перезапустите `maxbot` (`docker compose up -d --build maxbot` или перезапуск локального процесса).
+5. По умолчанию бот получает обновления через long polling (удобно для разработки). Для продакшена настройте вебхук: MAX сам доставляет обновления на `https://bot.<домен>/webhook`, секрет проверяется заголовком `X-Max-Bot-Api-Secret` в постоянном времени (см. «Деплой на продакшен-сервер»).
+6. Порт `8081` внутреннего API бота не публикуется наружу: в Docker он доступен только сервису `server` внутри сети Compose. Порт вебхука `8082` публикуется только на `127.0.0.1` и проксируется nginx'ом.
 
-3. Перезапустите `maxbot` (`docker compose up -d --build maxbot` или перезапуск локального процесса).
-4. Порт `8081` внутреннего API бота не публикуется наружу: в Docker он доступен только сервису `server` внутри сети Compose.
+## Деплой на продакшен-сервер
+
+Пример рабочей конфигурации для сервера `gophercoach.ru` (Ubuntu 24.04, один VPS, IP `77.91.103.163`); оба сервиса работают на одном сервере, наружу смотрят nginx и certbot:
+
+1. **DNS.** В панели регистратора создайте две A-записи на IP сервера: `app.gophercoach.ru` и `bot.gophercoach.ru` (основной домен для сервисов не нужен).
+2. **Программы на сервере** — Docker Engine с плагином Compose, nginx и certbot:
+
+   ```bash
+   curl -fsSL https://get.docker.com | sh
+   apt install -y nginx certbot
+   ```
+
+3. **TLS.** Выпустите сертификаты Let's Encrypt в webroot-режиме (порт 80 должен быть открыт):
+
+   ```bash
+   mkdir -p /var/www/certbot
+   certbot certonly --webroot -w /var/www/certbot -d app.gophercoach.ru -d bot.gophercoach.ru
+   ```
+
+4. **Nginx.** Скопируйте `deploy/nginx/gophercoach.conf` в `/etc/nginx/sites-available/gophercoach` (ссылка в `sites-enabled`), выполните `nginx -t` и перезапустите nginx. Конфиг проксирует `app.gophercoach.ru` → `127.0.0.1:8080` (веб-платформа) и `bot.gophercoach.ru` → `127.0.0.1:8082` (вебхук бота); порты контейнеров по умолчанию биндятся только на localhost (`SERVER_BIND`/`MAXBOT_BIND` в `.env`).
+5. **Окружение и запуск:**
+
+   ```bash
+   git clone <репозиторий> socratlab && cd socratlab
+   cp .env.example .env
+   # В .env: SESSION_SECRET, TEACHER_TOKEN, INTERNAL_API_TOKEN (длинные случайные),
+   # MAXBOT_MODE=api, MAX_BOT_TOKEN, TEACHER_MAX_IDS,
+   # MAX_WEBHOOK_URL=https://bot.gophercoach.ru/webhook,
+   # MAX_WEBHOOK_SECRET=<случайная строка 5-256 символов [A-Za-z0-9_-]>
+   docker compose up -d --build
+   ```
+
+6. **Проверка:** `docker compose ps` показывает оба контейнера `healthy`; `curl https://app.gophercoach.ru/healthz` отвечает `{"status":"ok"}`; при старте `maxbot` подписывает вебхук (об ошибках подписки смотрите `docker compose logs maxbot`).
+
+После запуска напишите боту `/start` — в ответе появится ваш код `SL-XXXXXX`. Свой MAX user_id для `TEACHER_MAX_IDS` можно посмотреть в таблице `student_codes` базы `data/maxbot.db` (внутри тома `maxbot-data`).
 
 ## Как устроена проверка и мультиагентная система
 
@@ -261,7 +299,10 @@ cmd/
   server/            HTTP-сервер приложения
   maxbot/            отдельный бот MAX и dev-симулятор
 configs/
+  certs/russian_trusted_root_ca.pem  корневой сертификат Минцифры для platform-api2.max.ru
   student_golangci.yml  учебный конфиг линтера для решений студентов
+deploy/
+  nginx/gophercoach.conf  продакшен-прокси: app.* → server:8080, bot.* → maxbot:8082
 internal/
   agent/             оркестратор, агенты, промпты, фильтр утечек guardrail
   config/            загрузка и валидация конфигурации из .env и окружения

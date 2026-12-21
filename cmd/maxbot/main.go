@@ -48,7 +48,7 @@ func run() error {
 	botErrCh := make(chan error, 1)
 	go func() {
 		if cfg.MaxBotMode == "api" {
-			botErrCh <- maxbot.RunMax(ctx, cfg.MaxBotToken, svc)
+			botErrCh <- maxbot.RunMax(ctx, cfg, svc)
 		} else {
 			botErrCh <- maxbot.RunDev(ctx, svc, os.Stdin, os.Stdout)
 		}
