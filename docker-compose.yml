@@ -1,3 +1,5 @@
+name: gophercoach
+
 services:
   server:
     image: ${SERVER_IMAGE:-ghcr.io/nikolaystepanov/gophercoach-server:latest}
