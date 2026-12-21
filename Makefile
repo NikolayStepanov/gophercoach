@@ -43,7 +43,7 @@ dev-up:
 	bash scripts/dev-up.sh
 
 dev-down:
-	bash scripts/dev-down.sh --dir "$(SOCRATLAB_DEV_DIR)"
+	bash scripts/dev-down.sh --dir "$(GOPHERCOACH_DEV_DIR)"
 
 smoke:
 	bash scripts/smoke.sh

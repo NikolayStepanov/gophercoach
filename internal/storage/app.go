@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"socratlab/internal/runner"
+	"gophercoach/internal/runner"
 )
 
 // Attempt — одна попытка отправки решения студентом.

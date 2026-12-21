@@ -15,12 +15,12 @@ If --dir points to a healthy stand started by dev-up.sh, tests it in place.
 Otherwise starts a temporary stand, runs the checks, and cleans it up on exit.
 
 Options:
-  --dir <path>  Existing stand directory (default: $SOCRATLAB_DEV_DIR)
+  --dir <path>  Existing stand directory (default: $GOPHERCOACH_DEV_DIR)
   --keep        Keep a newly created temporary stand after the run
 EOF
 }
 
-DEV_DIR="${SOCRATLAB_DEV_DIR:-}"
+DEV_DIR="${GOPHERCOACH_DEV_DIR:-}"
 KEEP=0
 
 while [ $# -gt 0 ]; do
@@ -50,7 +50,7 @@ if [ -n "$DEV_DIR" ] && [ -f "$DEV_DIR/state.env" ] && [ -f "$DEV_DIR/server.pid
   DEV_DIR="$(cd "$DEV_DIR" && pwd)"
 else
   OWN_STAND=1
-  DEV_DIR="$(mktemp -d "${TMPDIR:-/tmp}/socratlab-dev.XXXXXX")"
+  DEV_DIR="$(mktemp -d "${TMPDIR:-/tmp}/gophercoach-dev.XXXXXX")"
   bash "$SCRIPT_DIR/dev-up.sh" --dir "$DEV_DIR" --port 0 --bot-port 0 >/dev/null
 fi
 
@@ -64,7 +64,7 @@ trap cleanup EXIT
 # shellcheck disable=SC1091
 . "$DEV_DIR/state.env"
 PYTHON="$(find_python)"
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/socratlab-smoke.XXXXXX")"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/gophercoach-smoke.XXXXXX")"
 trap 'rm -rf "$WORK"; cleanup' EXIT
 
 STUDENT_JAR="$WORK/student.cookies"

@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"socratlab/internal/runner"
-	"socratlab/internal/storage"
+	"gophercoach/internal/runner"
+	"gophercoach/internal/storage"
 )
 
 func TestGeneratorWritesReport(t *testing.T) {

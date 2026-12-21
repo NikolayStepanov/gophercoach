@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Shared environment helpers. Safe to source from both bash and POSIX sh (MSYS make).
 
-if [ -z "${SOCRATLAB_ENV_LOADED:-}" ]; then
-  SOCRATLAB_ENV_LOADED=1
+if [ -z "${GOPHERCOACH_ENV_LOADED:-}" ]; then
+  GOPHERCOACH_ENV_LOADED=1
 
   to_native_path() {
     if command -v cygpath >/dev/null 2>&1; then

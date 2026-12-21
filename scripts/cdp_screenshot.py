@@ -198,7 +198,7 @@ def main() -> int:
     shots = spec["shots"]
     width = max(s.get("width", 1440) for s in shots)
     height = max(s.get("height", 900) for s in shots)
-    profile_dir = tempfile.mkdtemp(prefix="socratlab-chrome-")
+    profile_dir = tempfile.mkdtemp(prefix="gophercoach-chrome-")
     proc = None
     cdp = None
     try:
@@ -224,9 +224,9 @@ def main() -> int:
             auth = shot.get("auth")
             if auth:
                 if auth["role"] == "teacher":
-                    cookie_name, cookie_value = "socratlab_teacher", "teacher"
+                    cookie_name, cookie_value = "gophercoach_teacher", "teacher"
                 else:
-                    cookie_name, cookie_value = "socratlab_session", auth["code"]
+                    cookie_name, cookie_value = "gophercoach_session", auth["code"]
                 cdp.call(
                     "Network.setCookie",
                     {

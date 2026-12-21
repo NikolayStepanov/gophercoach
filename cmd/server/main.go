@@ -11,13 +11,13 @@ import (
 	"syscall"
 	"time"
 
-	"socratlab/internal/agent"
-	"socratlab/internal/config"
-	"socratlab/internal/llm"
-	"socratlab/internal/report"
-	"socratlab/internal/runner"
-	"socratlab/internal/server"
-	"socratlab/internal/storage"
+	"gophercoach/internal/agent"
+	"gophercoach/internal/config"
+	"gophercoach/internal/llm"
+	"gophercoach/internal/report"
+	"gophercoach/internal/runner"
+	"gophercoach/internal/server"
+	"gophercoach/internal/storage"
 )
 
 func main() {

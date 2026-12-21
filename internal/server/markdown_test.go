@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"socratlab/internal/labs"
+	"gophercoach/internal/labs"
 )
 
 func TestRenderMarkdownMath(t *testing.T) {

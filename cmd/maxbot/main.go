@@ -8,9 +8,9 @@ import (
 	"os/signal"
 	"syscall"
 
-	"socratlab/internal/config"
-	"socratlab/internal/maxbot"
-	"socratlab/internal/storage"
+	"gophercoach/internal/config"
+	"gophercoach/internal/maxbot"
+	"gophercoach/internal/storage"
 )
 
 func main() {

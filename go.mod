@@ -1,4 +1,4 @@
-module socratlab
+module gophercoach
 
 go 1.27.5
 

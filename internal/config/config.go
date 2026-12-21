@@ -68,7 +68,7 @@ func Load() (*Config, error) {
 		MaxConcurrent:       getEnvInt("MAX_CONCURRENT_CHECKS", 2),
 		CheckTimeout:        time.Duration(getEnvInt("CHECK_TIMEOUT_SEC", 30)) * time.Second,
 		StudentLintPath:     getEnv("STUDENT_LINT_PATH", "configs/student_golangci.yml"),
-		DBPath:              getEnv("DB_PATH", "data/socratlab.db"),
+		DBPath:              getEnv("DB_PATH", "data/gophercoach.db"),
 		MaxBotDBPath:        getEnv("MAXBOT_DB_PATH", "data/maxbot.db"),
 		ResultsDir:          getEnv("RESULTS_DIR", "results"),
 		MaxBotMode:          getEnv("MAXBOT_MODE", "dev"),

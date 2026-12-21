@@ -78,7 +78,7 @@ if [ -n "$DEV_DIR" ]; then
     exit 1
   fi
 else
-  DEV_DIR="$(mktemp -d "${TMPDIR:-/tmp}/socratlab-dev.XXXXXX")"
+  DEV_DIR="$(mktemp -d "${TMPDIR:-/tmp}/gophercoach-dev.XXXXXX")"
 fi
 
 if is_running "$DEV_DIR/maxbot.pid"; then
@@ -172,7 +172,7 @@ echo "==> Starting web server on $SERVER_URL (students: $STUDENT_CODE, $STUDENT2
   TEACHER_TOKEN="$TEACHER_TOKEN" \
   INTERNAL_API_TOKEN="$INTERNAL_API_TOKEN" \
   SERVER_ADDR="127.0.0.1:$SERVER_PORT" \
-  DB_PATH="$DEV_DIR_NATIVE/data/socratlab.db" \
+  DB_PATH="$DEV_DIR_NATIVE/data/gophercoach.db" \
   MAXBOT_DB_PATH="$DEV_DIR_NATIVE/data/maxbot.db" \
   RESULTS_DIR="$DEV_DIR_NATIVE/results" \
   MAXBOT_INTERNAL_URL="$BOT_URL" \
@@ -210,7 +210,7 @@ trap - ERR
   printf "INTERNAL_API_TOKEN='%s'\n" "$INTERNAL_API_TOKEN"
   printf "TEACHER_MAX_IDS='%s'\n" "$TEACHER_MAX_IDS"
   printf "RESULTS_DIR='%s'\n" "$DEV_DIR/results"
-  printf "DB_PATH='%s'\n" "$DEV_DIR/data/socratlab.db"
+  printf "DB_PATH='%s'\n" "$DEV_DIR/data/gophercoach.db"
   printf "MAXBOT_DB_PATH='%s'\n" "$DEV_DIR/data/maxbot.db"
 } > "$DEV_DIR/state.env"
 

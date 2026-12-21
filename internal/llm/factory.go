@@ -13,7 +13,7 @@ import (
 	"time"
 	"unicode"
 
-	"socratlab/internal/config"
+	"gophercoach/internal/config"
 )
 
 // Supported LLM provider identifiers.

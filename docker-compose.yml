@@ -1,6 +1,6 @@
 services:
   server:
-    image: ${SERVER_IMAGE:-ghcr.io/nikolaystepanov/socratlab-server:latest}
+    image: ${SERVER_IMAGE:-ghcr.io/nikolaystepanov/gophercoach-server:latest}
     build:
       context: .
       target: server
@@ -14,7 +14,7 @@ services:
       SESSION_SECRET: "${SESSION_SECRET:-dev-session-secret-change-in-production}"
       TEACHER_TOKEN: "${TEACHER_TOKEN:-dev-teacher-token}"
       INTERNAL_API_TOKEN: "${INTERNAL_API_TOKEN:-dev-internal-token}"
-      DB_PATH: "/app/data/socratlab.db"
+      DB_PATH: "/app/data/gophercoach.db"
       RESULTS_DIR: "/app/results"
       MAXBOT_INTERNAL_URL: "http://maxbot:8081"
       RUNNER_MODE: "${RUNNER_MODE:-local}"
@@ -40,7 +40,7 @@ services:
     restart: unless-stopped
 
   maxbot:
-    image: ${MAXBOT_IMAGE:-ghcr.io/nikolaystepanov/socratlab-maxbot:latest}
+    image: ${MAXBOT_IMAGE:-ghcr.io/nikolaystepanov/gophercoach-maxbot:latest}
     build:
       context: .
       target: maxbot

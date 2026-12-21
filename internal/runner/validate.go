@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"socratlab/internal/labs"
+	"gophercoach/internal/labs"
 )
 
 var forbiddenImports = map[string]bool{

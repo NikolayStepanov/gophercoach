@@ -16,13 +16,13 @@ import (
 	"testing"
 	"time"
 
-	"socratlab/internal/agent"
-	"socratlab/internal/config"
-	"socratlab/internal/llm"
-	"socratlab/internal/maxbot"
-	"socratlab/internal/report"
-	"socratlab/internal/runner"
-	"socratlab/internal/storage"
+	"gophercoach/internal/agent"
+	"gophercoach/internal/config"
+	"gophercoach/internal/llm"
+	"gophercoach/internal/maxbot"
+	"gophercoach/internal/report"
+	"gophercoach/internal/runner"
+	"gophercoach/internal/storage"
 )
 
 type e2eEnv struct {

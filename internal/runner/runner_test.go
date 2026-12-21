@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"socratlab/internal/labs"
+	"gophercoach/internal/labs"
 )
 
 func readFixture(t *testing.T, name string) string {

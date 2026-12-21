@@ -10,8 +10,8 @@ import (
 	"strings"
 	"text/template"
 
-	"socratlab/internal/labs"
-	"socratlab/internal/storage"
+	"gophercoach/internal/labs"
+	"gophercoach/internal/storage"
 )
 
 // Generator формирует Markdown-отчёты о работе студентов в каталоге results/.

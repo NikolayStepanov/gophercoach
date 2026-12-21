@@ -6,11 +6,11 @@ import (
 	"os"
 	"path/filepath"
 
-	"socratlab/internal/labs"
+	"gophercoach/internal/labs"
 )
 
 func prepareWorkspace(lab *labs.Lab, code, studentLintPath string) (dir string, cleanup func(), err error) {
-	dir, err = os.MkdirTemp("", "socratlab-check-*")
+	dir, err = os.MkdirTemp("", "gophercoach-check-*")
 	if err != nil {
 		return "", nil, fmt.Errorf("create temp dir: %w", err)
 	}

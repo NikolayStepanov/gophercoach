@@ -7,11 +7,11 @@ import (
 	"log/slog"
 	"strings"
 
-	"socratlab/internal/labs"
-	"socratlab/internal/llm"
-	"socratlab/internal/privacy"
-	"socratlab/internal/runner"
-	"socratlab/internal/storage"
+	"gophercoach/internal/labs"
+	"gophercoach/internal/llm"
+	"gophercoach/internal/privacy"
+	"gophercoach/internal/runner"
+	"gophercoach/internal/storage"
 )
 
 // MaxChatMessageLen ограничивает длину одного сообщения студента в чате.

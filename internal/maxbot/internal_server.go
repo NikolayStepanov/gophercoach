@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"time"
 
-	"socratlab/internal/storage"
+	"gophercoach/internal/storage"
 )
 
 // NewInternalHandler exposes health and student code verification endpoints.

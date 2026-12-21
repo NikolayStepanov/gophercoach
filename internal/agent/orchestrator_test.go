@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"socratlab/internal/labs"
-	"socratlab/internal/llm"
-	"socratlab/internal/runner"
-	"socratlab/internal/storage"
+	"gophercoach/internal/labs"
+	"gophercoach/internal/llm"
+	"gophercoach/internal/runner"
+	"gophercoach/internal/storage"
 )
 
 type spyLLM struct {

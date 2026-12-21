@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"socratlab/internal/storage"
+	"gophercoach/internal/storage"
 )
 
 var codePattern = storage.CodeRegexp

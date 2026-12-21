@@ -11,12 +11,12 @@ import (
 
 	"github.com/yuin/goldmark"
 
-	"socratlab/internal/agent"
-	"socratlab/internal/config"
-	"socratlab/internal/llm"
-	"socratlab/internal/report"
-	"socratlab/internal/storage"
-	"socratlab/internal/web"
+	"gophercoach/internal/agent"
+	"gophercoach/internal/config"
+	"gophercoach/internal/llm"
+	"gophercoach/internal/report"
+	"gophercoach/internal/storage"
+	"gophercoach/internal/web"
 )
 
 // Server связывает HTTP-маршруты, хранилище, оркестратор агентов и генератор отчётов.

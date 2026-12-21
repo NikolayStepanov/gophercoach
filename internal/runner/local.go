@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"socratlab/internal/labs"
+	"gophercoach/internal/labs"
 )
 
 // LocalRunner запускает go test и линтер в локальной временной папке.
@@ -146,7 +146,7 @@ func fallbackCacheDir() string {
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
 		return filepath.Join(home, ".cache")
 	}
-	return filepath.Join(os.TempDir(), "socratlab-cache")
+	return filepath.Join(os.TempDir(), "gophercoach-cache")
 }
 
 func toolPATH() string {

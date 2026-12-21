@@ -1,6 +1,6 @@
 (function () {
   const labID = document.body.dataset.labId;
-  const LAYOUT_KEY = 'socratlab.layout.v1';
+  const LAYOUT_KEY = 'gophercoach.layout.v1';
 
   const editor = CodeMirror.fromTextArea(document.getElementById('code-editor'), {
     mode: 'text/x-go',

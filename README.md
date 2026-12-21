@@ -1,6 +1,6 @@
 # GopherCoach
 
-[![CI/CD](https://github.com/NikolayStepanov/socratlab/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/NikolayStepanov/socratlab/actions/workflows/ci-cd.yml)
+[![CI/CD](https://github.com/NikolayStepanov/gophercoach/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/NikolayStepanov/gophercoach/actions/workflows/ci-cd.yml)
 
 Учебный мультиагентный ИИ-помощник для практических занятий по алгоритмам ИИ на Go.
 В MVP реализована лабораторная работа **«Градиентный спуск»** (линейная регрессия и минимизация MSE).
@@ -95,8 +95,8 @@
 
 1. **CI (`Lint, test and vulnerability scan`)**: устанавливает `gofumpt`, `golangci-lint` и `govulncheck` закреплённых версий и выполняет `make check` (форматирование, линтеры, `go vet`, тесты с `-race`, проверка уязвимостей).
 2. **CD (`Build and publish Docker images`)**: после успешного CI собирает образы `server` и `maxbot`. На pull request сборка идёт без публикации; при push в `main` и по тегам `v*` образы публикуются в GitHub Container Registry (GHCR) через встроенный `GITHUB_TOKEN`:
-   - `ghcr.io/nikolaystepanov/socratlab-server`
-   - `ghcr.io/nikolaystepanov/socratlab-maxbot`
+   - `ghcr.io/nikolaystepanov/gophercoach-server`
+   - `ghcr.io/nikolaystepanov/gophercoach-maxbot`
 
    Ветка `main` обновляет тег `latest` (а также `main` и `sha-<commit>`), а тег `v1.2.3` создаёт теги `1.2.3` и `1.2`.
 
@@ -157,14 +157,14 @@ make dev-up
 # панель преподавателя, выставление оценки, генерация report.md и команда /report в боте.
 # Без --dir поднимает временный стенд на свободных портах и удаляет его после прогона.
 make smoke
-bash scripts/smoke.sh --dir /tmp/socratlab-dev.XXXXXX
+bash scripts/smoke.sh --dir /tmp/gophercoach-dev.XXXXXX
 
 # Скриншоты страниц студента и преподавателя в headless Chrome (нужен установленный Chrome/Edge)
 make screenshots
-bash scripts/screenshot.sh --dir /tmp/socratlab-dev.XXXXXX --seed
+bash scripts/screenshot.sh --dir /tmp/gophercoach-dev.XXXXXX --seed
 
 # Остановить стенд (путь напечатан в dev-up; --clean удаляет временный каталог)
-bash scripts/dev-down.sh --dir /tmp/socratlab-dev.XXXXXX --clean
+bash scripts/dev-down.sh --dir /tmp/gophercoach-dev.XXXXXX --clean
 ```
 
 Все скрипты используют `scripts/env.sh`, который восстанавливает пути кэша Go (`GOPATH`, `GOMODCACHE`, `GOCACHE`, `TEMP`), если они были удалены из окружения MSYS `make`.
@@ -182,7 +182,7 @@ bash scripts/dev-down.sh --dir /tmp/socratlab-dev.XXXXXX --clean
 Как изолируются и защищаются ключи студентов:
 
 - Каждый студент работает в своей сессии со своим LLM-клиентом, квотой и OAuth-токеном.
-- Ключ **нигде не сохраняется**: он не попадает в SQLite, логи, HTML/JS, отчёты `results/` и промпты модели. После входа ключ хранится только в зашифрованной cookie `socratlab_llm` (`AES-256-GCM`, ключ выводится из `SESSION_SECRET` через HKDF-SHA256, флаги `HttpOnly` и `SameSite=Lax`, срок жизни 24 часа) и в ограниченном LRU-кэше клиентов в оперативной памяти (до 256 записей).
+- Ключ **нигде не сохраняется**: он не попадает в SQLite, логи, HTML/JS, отчёты `results/` и промпты модели. После входа ключ хранится только в зашифрованной cookie `gophercoach_llm` (`AES-256-GCM`, ключ выводится из `SESSION_SECRET` через HKDF-SHA256, флаги `HttpOnly` и `SameSite=Lax`, срок жизни 24 часа) и в ограниченном LRU-кэше клиентов в оперативной памяти (до 256 записей).
 - При выходе (`Выйти`) обе cookie удаляются. Если сессия ключа истекла или была изменена, API чата и проверки вернёт `401` и предложит войти заново.
 - Даже если провайдер отклонил ключ или исчерпана квота во время проверки кода, результат автотестов (`passed` / `failed`) всё равно сохраняется и показывается студенту вместе с уведомлением о недоступности ИИ-подсказки.
 - В продакшене задавайте длинный случайный `SESSION_SECRET` (не менее 32 байт) и обязательно используйте HTTPS: шифрование cookie держится на секретности `SESSION_SECRET`.
@@ -229,7 +229,7 @@ bash scripts/dev-down.sh --dir /tmp/socratlab-dev.XXXXXX --clean
 5. **Окружение и запуск:**
 
    ```bash
-   git clone <репозиторий> socratlab && cd socratlab
+   git clone <репозиторий> gophercoach && cd gophercoach
    cp .env.example .env
    # В .env: SESSION_SECRET, TEACHER_TOKEN, INTERNAL_API_TOKEN (длинные случайные),
    # MAXBOT_MODE=api, MAX_BOT_TOKEN, TEACHER_MAX_IDS,

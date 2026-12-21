@@ -19,9 +19,9 @@ import (
 )
 
 const (
-	sessionCookie = "socratlab_session"
-	teacherCookie = "socratlab_teacher"
-	llmCookie     = "socratlab_llm"
+	sessionCookie = "gophercoach_session"
+	teacherCookie = "gophercoach_teacher"
+	llmCookie     = "gophercoach_llm"
 )
 
 type llmCookiePayload struct {
@@ -83,7 +83,7 @@ func clearCookie(w http.ResponseWriter, r *http.Request, name string) {
 }
 
 func newLLMCookieGCM(secret string) (cipher.AEAD, error) {
-	key, err := hkdf.Key(sha256.New, []byte(secret), nil, "socratlab/llm-key/v1", 32)
+	key, err := hkdf.Key(sha256.New, []byte(secret), nil, "gophercoach/llm-key/v1", 32)
 	if err != nil {
 		return nil, fmt.Errorf("derive llm cookie key: %w", err)
 	}

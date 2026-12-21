@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"socratlab/internal/storage"
+	"gophercoach/internal/storage"
 )
 
 func setupService(t *testing.T) (*Service, *storage.MaxBotStore) {

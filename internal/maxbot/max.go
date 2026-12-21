@@ -8,7 +8,7 @@ import (
 
 	"github.com/max-messenger/maxbot"
 
-	"socratlab/internal/config"
+	"gophercoach/internal/config"
 )
 
 const maxAPIBaseURL = "https://platform-api2.max.ru"

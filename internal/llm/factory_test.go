@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"socratlab/internal/config"
+	"gophercoach/internal/config"
 )
 
 func TestCredentialsValidate(t *testing.T) {

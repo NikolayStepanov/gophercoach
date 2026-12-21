@@ -9,11 +9,11 @@ import (
 	"strings"
 	"time"
 
-	"socratlab/internal/agent"
-	"socratlab/internal/labs"
-	"socratlab/internal/llm"
-	"socratlab/internal/runner"
-	"socratlab/internal/storage"
+	"gophercoach/internal/agent"
+	"gophercoach/internal/labs"
+	"gophercoach/internal/llm"
+	"gophercoach/internal/runner"
+	"gophercoach/internal/storage"
 )
 
 const sessionTTL = 24 * time.Hour

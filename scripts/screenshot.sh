@@ -13,14 +13,14 @@ Captures authenticated screenshots of the student workspace and teacher panel
 using headless Chrome (no external Python packages required).
 
 Options:
-  --dir <path>  Stand directory (default: $SOCRATLAB_DEV_DIR, or a temporary stand)
+  --dir <path>  Stand directory (default: $GOPHERCOACH_DEV_DIR, or a temporary stand)
   --out <dir>   Output directory for PNG files (default: <stand>/screenshots)
   --seed        Submit sample attempts first if the student has no attempts yet
   --keep        Keep a newly created temporary stand after capturing
 EOF
 }
 
-DEV_DIR="${SOCRATLAB_DEV_DIR:-}"
+DEV_DIR="${GOPHERCOACH_DEV_DIR:-}"
 OUT_DIR=""
 SEED=0
 KEEP=0
@@ -63,7 +63,7 @@ if [ -n "$DEV_DIR" ] && [ -f "$DEV_DIR/state.env" ] && [ -f "$DEV_DIR/server.pid
   DEV_DIR="$(cd "$DEV_DIR" && pwd)"
 else
   OWN_STAND=1
-  DEV_DIR="$(mktemp -d "${TMPDIR:-/tmp}/socratlab-dev.XXXXXX")"
+  DEV_DIR="$(mktemp -d "${TMPDIR:-/tmp}/gophercoach-dev.XXXXXX")"
   SEED=1
   bash "$SCRIPT_DIR/dev-up.sh" --dir "$DEV_DIR" --port 0 --bot-port 0 >/dev/null
 fi
@@ -85,7 +85,7 @@ if [ "$SEED" -eq 1 ]; then
   bash "$SCRIPT_DIR/smoke.sh" --dir "$DEV_DIR" >/dev/null
 fi
 
-SPEC="$(mktemp "${TMPDIR:-/tmp}/socratlab-shots.XXXXXX.json")"
+SPEC="$(mktemp "${TMPDIR:-/tmp}/gophercoach-shots.XXXXXX.json")"
 trap 'rm -f "$SPEC"; cleanup' EXIT
 
 "$PYTHON" - "$SPEC" "$CHROME" "$SESSION_SECRET" "$SERVER_URL" "$STUDENT_CODE" "$OUT_DIR" <<'PY'
@@ -107,7 +107,7 @@ spec = {
             "name": "student-chat",
             "url": f"{base_url}/",
             "auth": {"role": "student", "code": student_code},
-            "js": "localStorage.removeItem('socratlab.layout.v1'); location.reload();",
+            "js": "localStorage.removeItem('gophercoach.layout.v1'); location.reload();",
             "after_js_ms": 900,
             "out": os.path.join(out_dir, "student-chat.png"),
         },

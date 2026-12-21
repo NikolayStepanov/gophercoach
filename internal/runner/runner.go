@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"socratlab/internal/labs"
+	"gophercoach/internal/labs"
 )
 
 // Status — итоговый статус автоматической проверки решения.

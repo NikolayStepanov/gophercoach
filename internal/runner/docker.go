@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"socratlab/internal/labs"
+	"gophercoach/internal/labs"
 )
 
 // DockerRunner запускает проверку в одноразовом контейнере без сети.

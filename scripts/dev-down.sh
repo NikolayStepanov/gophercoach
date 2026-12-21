@@ -10,12 +10,12 @@ usage() {
 Usage: bash scripts/dev-down.sh [--dir <path>] [--clean]
 
 Stops processes started by scripts/dev-up.sh.
-  --dir <path>  Stand directory (default: $SOCRATLAB_DEV_DIR)
+  --dir <path>  Stand directory (default: $GOPHERCOACH_DEV_DIR)
   --clean       Also remove the stand directory (only inside the system temp dir)
 EOF
 }
 
-DEV_DIR="${SOCRATLAB_DEV_DIR:-}"
+DEV_DIR="${GOPHERCOACH_DEV_DIR:-}"
 CLEAN=0
 
 while [ $# -gt 0 ]; do
@@ -92,7 +92,7 @@ rm -f "$DEV_DIR/bot.stdin" "$DEV_DIR/bot-cmd.port"
 if [ "$CLEAN" -eq 1 ]; then
   tmp_root="$(cd "${TMPDIR:-/tmp}" && pwd)"
   case "$DEV_DIR" in
-    "$tmp_root"/socratlab-dev.*)
+    "$tmp_root"/gophercoach-dev.*)
       rm -rf "$DEV_DIR"
       echo "Removed stand directory $DEV_DIR"
       ;;

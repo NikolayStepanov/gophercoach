@@ -12,8 +12,8 @@ import (
 	"regexp"
 	"strings"
 
-	"socratlab/internal/labs"
-	"socratlab/internal/llm"
+	"gophercoach/internal/labs"
+	"gophercoach/internal/llm"
 )
 
 //go:embed prompts/tutor.txt
