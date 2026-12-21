@@ -210,7 +210,7 @@ bash scripts/dev-down.sh --dir /tmp/socratlab-dev.XXXXXX --clean
 
 Пример рабочей конфигурации для сервера `gophercoach.ru` (Ubuntu 24.04, один VPS, IP `77.91.103.163`); оба сервиса работают на одном сервере, наружу смотрят nginx и certbot:
 
-1. **DNS.** В панели регистратора создайте две A-записи на IP сервера: `app.gophercoach.ru` и `bot.gophercoach.ru` (основной домен для сервисов не нужен).
+1. **DNS.** В панели регистратора создайте A-записи на IP сервера: `gophercoach.ru` (запись `@`) и `bot.gophercoach.ru`; при желании добавьте `www.gophercoach.ru`. Платформа открывается сразу по `https://gophercoach.ru`.
 2. **Программы на сервере** — Docker Engine с плагином Compose, nginx и certbot:
 
    ```bash
@@ -222,10 +222,10 @@ bash scripts/dev-down.sh --dir /tmp/socratlab-dev.XXXXXX --clean
 
    ```bash
    mkdir -p /var/www/certbot
-   certbot certonly --webroot -w /var/www/certbot -d app.gophercoach.ru -d bot.gophercoach.ru
+   certbot certonly --webroot -w /var/www/certbot -d gophercoach.ru -d www.gophercoach.ru -d bot.gophercoach.ru
    ```
 
-4. **Nginx.** Скопируйте `deploy/nginx/gophercoach.conf` в `/etc/nginx/sites-available/gophercoach` (ссылка в `sites-enabled`), выполните `nginx -t` и перезапустите nginx. Конфиг проксирует `app.gophercoach.ru` → `127.0.0.1:8080` (веб-платформа) и `bot.gophercoach.ru` → `127.0.0.1:8082` (вебхук бота); порты контейнеров по умолчанию биндятся только на localhost (`SERVER_BIND`/`MAXBOT_BIND` в `.env`).
+4. **Nginx.** Скопируйте `deploy/nginx/gophercoach.conf` в `/etc/nginx/sites-available/gophercoach` (ссылка в `sites-enabled`), выполните `nginx -t` и перезапустите nginx. Конфиг проксирует `gophercoach.ru` (и `www.`) → `127.0.0.1:8080` (веб-платформа) и `bot.gophercoach.ru` → `127.0.0.1:8082` (вебхук бота), а старый поддомен `app.` перенаправляет на основной адрес. Порты контейнеров по умолчанию биндятся только на localhost (`SERVER_BIND`/`MAXBOT_BIND` в `.env`).
 5. **Окружение и запуск:**
 
    ```bash
@@ -238,7 +238,7 @@ bash scripts/dev-down.sh --dir /tmp/socratlab-dev.XXXXXX --clean
    docker compose up -d --build
    ```
 
-6. **Проверка:** `docker compose ps` показывает оба контейнера `healthy`; `curl https://app.gophercoach.ru/healthz` отвечает `{"status":"ok"}`; при старте `maxbot` подписывает вебхук (об ошибках подписки смотрите `docker compose logs maxbot`).
+6. **Проверка:** `docker compose ps` показывает оба контейнера `healthy`; `curl https://gophercoach.ru/healthz` отвечает `{"status":"ok"}`; при старте `maxbot` подписывает вебхук (об ошибках подписки смотрите `docker compose logs maxbot`).
 
 После запуска напишите боту `/start` — в ответе появится ваш код `SL-XXXXXX`. Свой MAX user_id для `TEACHER_MAX_IDS` можно посмотреть в таблице `student_codes` базы `data/maxbot.db` (внутри тома `maxbot-data`).
 
@@ -302,7 +302,7 @@ configs/
   certs/russian_trusted_root_ca.pem  корневой сертификат Минцифры для platform-api2.max.ru
   student_golangci.yml  учебный конфиг линтера для решений студентов
 deploy/
-  nginx/gophercoach.conf  продакшен-прокси: app.* → server:8080, bot.* → maxbot:8082
+  nginx/gophercoach.conf  продакшен-прокси: gophercoach.ru (www) → server:8080, bot.* → maxbot:8082
 internal/
   agent/             оркестратор, агенты, промпты, фильтр утечек guardrail
   config/            загрузка и валидация конфигурации из .env и окружения
