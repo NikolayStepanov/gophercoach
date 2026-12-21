@@ -1,4 +1,4 @@
-# SocratLab
+# GopherCoach
 
 [![CI/CD](https://github.com/NikolayStepanov/socratlab/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/NikolayStepanov/socratlab/actions/workflows/ci-cd.yml)
 

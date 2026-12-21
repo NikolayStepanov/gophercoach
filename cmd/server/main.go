@@ -81,7 +81,7 @@ func run() error {
 
 	errCh := make(chan error, 1)
 	go func() {
-		slog.Info("socratlab server listening", "addr", cfg.ServerAddr, "llm_provider", cfg.LLMProvider, "runner_mode", cfg.RunnerMode)
+		slog.Info("gophercoach server listening", "addr", cfg.ServerAddr, "llm_provider", cfg.LLMProvider, "runner_mode", cfg.RunnerMode)
 		if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- fmt.Errorf("listen and serve: %w", err)
 		}

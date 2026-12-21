@@ -10,7 +10,7 @@ usage() {
   cat <<'EOF'
 Usage: bash scripts/dev-up.sh [--dir <path>] [--port <port>] [--bot-port <port>] [--reuse]
 
-Starts an isolated local SocratLab stack (server + MAX dev-bot + mock LLM) with
+Starts an isolated local GopherCoach stack (server + MAX dev-bot + mock LLM) with
 temporary SQLite databases and results directory. Does not touch ./data, ./results or Docker.
 
 Options:

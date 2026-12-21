@@ -1,10 +1,10 @@
 ---
 name: golang-dev
-description: Правила разработки и тестирования на Go 1.27 в проекте SocratLab под строгий golangci-lint v2 и race detector
+description: Правила разработки и тестирования на Go 1.27 в проекте GopherCoach под строгий golangci-lint v2 и race detector
 whenToUse: Когда нужно написать, изменить или отрефакторить Go-код в cmd/ или internal/, добавить тесты или исправить замечания линтеров
 ---
 
-# Разработка на Go в SocratLab
+# Разработка на Go в GopherCoach
 
 ## Базовые ограничения
 
