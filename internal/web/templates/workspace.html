@@ -11,30 +11,31 @@
 </head>
 <body class="lab-page" data-task-id="{{if .Task}}{{.Task.Meta.ID}}{{end}}" data-student-code="{{.StudentCode}}">
   <header class="topbar">
-    <div class="brand">GopherCoach <span class="lab-title">/ {{if .Task}}{{.Task.Meta.Title}}{{else}}Рабочая область{{end}}</span></div>
+    <div class="brand">GopherCoach</div>
+    <div class="nav-box">
+      {{if .NavSections}}
+      <select id="section-nav" aria-label="Раздел">
+        {{range .NavSections}}<option value="{{.ID}}" {{if .Active}}selected{{end}}>{{.Label}}</option>
+        {{end}}
+      </select>
+      <select id="task-nav" aria-label="Задача">
+        {{range .NavTasks}}<option value="{{.Meta.ID}}" {{if $.Task}}{{if eq $.Task.Meta.ID .Meta.ID}}selected{{end}}{{end}}>{{.Meta.ShortTitle}}</option>
+        {{end}}
+      </select>
+      {{end}}
+    </div>
     <div class="user-box">
+      <button id="fullscreen-btn" class="btn btn-link" type="button" title="Скрыть панель (Esc)">⛶ На весь экран</button>
       <span class="badge">{{.StudentCode}}</span>
       <form method="post" action="/logout"><button class="btn btn-link" type="submit">Выйти</button></form>
     </div>
   </header>
-
-  {{if .Nav}}
-  <nav class="sections" aria-label="Разделы и задачи">
-    {{range .Nav}}
-    <div class="section-group">
-      <span class="section-label">{{.Label}}</span>
-      {{range .Tasks}}
-      <a class="task-chip{{if $.Task}}{{if eq $.Task.Meta.ID .Meta.ID}} active{{end}}{{end}}" href="/?task={{.Meta.ID}}">{{.Meta.ShortTitle}}</a>
-      {{end}}
-    </div>
-    {{end}}
-  </nav>
-  {{end}}
+  <button id="panel-restore" class="btn panel-restore" type="button" hidden>Показать панель</button>
 
   {{if .Task}}
   <nav class="tabs" aria-label="Вкладки задания">
     <button class="tab-btn" data-tab="task" type="button" aria-pressed="false">Задание</button>
-    <button class="tab-btn" data-tab="history" type="button" aria-pressed="false">История попыток (<span id="attempt-count">0</span>)</button>
+    <button class="tab-btn" data-tab="history" type="button" aria-pressed="false">Мои посылки (<span id="attempt-count">0</span>)</button>
     <span class="tabs-separator" aria-hidden="true"></span>
     <button class="tab-btn" data-tab="solution" type="button" aria-pressed="false">Решение</button>
     <button class="tab-btn" data-tab="chat" type="button" aria-pressed="false">Диалог с ИИ-агентом</button>
@@ -44,7 +45,7 @@
     <section class="panel" id="panel-materials" data-panel="materials" hidden>
       <div id="tab-task" class="tab-content markdown-body" hidden>{{.TaskHTML}}</div>
       <div id="tab-history" class="tab-content" hidden>
-        <div id="attempts-list" class="attempts-list"><p class="muted">Попыток пока нет.</p></div>
+        <div id="attempts-list" class="attempts-list"><p class="muted">Посылок пока нет.</p></div>
       </div>
     </section>
 
@@ -104,5 +105,42 @@
     <p>Задания ещё не настроены. Обратитесь к преподавателю.</p>
   </main>
   {{end}}
+  <script>
+  (function () {
+    var body = document.body;
+    var FS_KEY = 'gc-fullscreen';
+
+    function setFullscreen(on) {
+      body.classList.toggle('fs', on);
+      var restore = document.getElementById('panel-restore');
+      if (restore) { restore.hidden = !on; }
+      try { sessionStorage.setItem(FS_KEY, on ? '1' : ''); } catch (e) { /* sessionStorage недоступен */ }
+    }
+
+    var sectionNav = document.getElementById('section-nav');
+    if (sectionNav) {
+      sectionNav.addEventListener('change', function () {
+        location.assign('/?section=' + encodeURIComponent(sectionNav.value));
+      });
+    }
+    var taskNav = document.getElementById('task-nav');
+    if (taskNav) {
+      taskNav.addEventListener('change', function () {
+        location.assign('/?task=' + encodeURIComponent(taskNav.value));
+      });
+    }
+    var fsBtn = document.getElementById('fullscreen-btn');
+    if (fsBtn) { fsBtn.addEventListener('click', function () { setFullscreen(true); }); }
+    var restore = document.getElementById('panel-restore');
+    if (restore) { restore.addEventListener('click', function () { setFullscreen(false); }); }
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && body.classList.contains('fs')) { setFullscreen(false); }
+    });
+
+    var saved = false;
+    try { saved = sessionStorage.getItem(FS_KEY) === '1'; } catch (e) { /* ignore */ }
+    if (saved) { setFullscreen(true); }
+  })();
+  </script>
 </body>
 </html>

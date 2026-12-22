@@ -179,7 +179,7 @@ func (s *Server) handleProviderModels(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"models": models})
 }
 
-// navSection — раздел с задачами для навигации (страница студента и панель преподавателя).
+// navSection — раздел с задачами для навигации (панель преподавателя).
 type navSection struct {
 	Section tasks.Section
 	Label   string
@@ -199,19 +199,60 @@ func (s *Server) navSections() []navSection {
 	return out
 }
 
-// resolveTask выбирает задание по параметру запроса или возвращает задание
-// по умолчанию раздела lab.
+// navSectionTab — раздел верхнего уровня навигации студента (селектор в шапке).
+type navSectionTab struct {
+	ID     string
+	Label  string
+	Active bool
+	Count  int
+}
+
+func (s *Server) navTabs(active tasks.Section) []navSectionTab {
+	sections := s.registry.Sections()
+	out := make([]navSectionTab, 0, len(sections))
+	for _, section := range sections {
+		out = append(out, navSectionTab{
+			ID:     string(section),
+			Label:  section.Label(),
+			Active: section == active,
+			Count:  len(s.registry.ListBySection(section)),
+		})
+	}
+	return out
+}
+
+// resolveSection выбирает раздел по параметру запроса; без валидного ?section=
+// возвращает первый раздел реестра.
+func (s *Server) resolveSection(r *http.Request) tasks.Section {
+	sections := s.registry.Sections()
+	if len(sections) == 0 {
+		return tasks.SectionLab
+	}
+	want := r.URL.Query().Get("section")
+	for _, section := range sections {
+		if string(section) == want {
+			return section
+		}
+	}
+	return sections[0]
+}
+
+// resolveTask выбирает задание по параметру запроса; без ?task= открывает
+// задание по умолчанию выбранного раздела (?section=, иначе первого).
 func (s *Server) resolveTask(r *http.Request) (*tasks.Task, error) {
-	taskID := r.URL.Query().Get("task")
-	if taskID != "" {
+	if taskID := r.URL.Query().Get("task"); taskID != "" {
 		task, err := s.registry.Get(taskID)
 		if err != nil {
 			return nil, fmt.Errorf("get task: %w", err)
 		}
 		return task, nil
 	}
-	if def := s.registry.Default(tasks.SectionLab); def != nil {
+	section := s.resolveSection(r)
+	if def := s.registry.Default(section); def != nil {
 		return def, nil
+	}
+	if list := s.registry.ListBySection(section); len(list) > 0 {
+		return list[0], nil
 	}
 	if all := s.registry.List(); len(all) > 0 {
 		return all[0], nil
@@ -229,7 +270,6 @@ func (s *Server) handleWorkspacePage(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		_ = s.tmpl.ExecuteTemplate(w, "workspace.html", map[string]any{
 			"StudentCode": student,
-			"Nav":         s.navSections(),
 		})
 		return
 	}
@@ -237,7 +277,8 @@ func (s *Server) handleWorkspacePage(w http.ResponseWriter, r *http.Request) {
 		"StudentCode": student,
 		"Task":        task,
 		"TaskHTML":    s.renderMarkdown(task.Statement),
-		"Nav":         s.navSections(),
+		"NavSections": s.navTabs(task.Meta.Section),
+		"NavTasks":    s.registry.ListBySection(task.Meta.Section),
 	})
 }
 

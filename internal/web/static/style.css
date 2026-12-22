@@ -33,6 +33,31 @@ code, pre, textarea { font-family: ui-monospace, SFMono-Regular, Consolas, monos
 .brand { font-weight: 700; font-size: 1.1rem; }
 .lab-title { font-weight: 400; color: var(--muted); }
 .user-box { display: flex; align-items: center; gap: 0.75rem; }
+.nav-box { display: flex; align-items: center; gap: 0.5rem; flex: 1 1 auto; min-width: 0; margin: 0 1rem; }
+.nav-box select {
+  height: 2rem;
+  padding: 0 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #fff;
+  color: var(--text);
+  font-size: 0.9rem;
+  max-width: 42vw;
+  text-overflow: ellipsis;
+}
+.panel-restore {
+  position: fixed;
+  top: 0.6rem;
+  right: 0.8rem;
+  z-index: 50;
+  background: var(--panel-bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.3rem 0.7rem;
+  font-size: 0.85rem;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+}
+body.fs .topbar { display: none; }
 
 .sections {
   display: flex;

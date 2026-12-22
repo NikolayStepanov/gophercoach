@@ -173,6 +173,58 @@ func passLab(t *testing.T, env *e2eEnv) {
 	}
 }
 
+func TestStudentWorkspaceNavigation(t *testing.T) {
+	env := setupE2E(t)
+	env.issueAndLogin(t)
+
+	get := func(t *testing.T, url string) string {
+		t.Helper()
+		resp, err := env.client.Get(env.appURL + url)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s: status %d", url, resp.StatusCode)
+		}
+		return string(body)
+	}
+
+	page := get(t, "/")
+	for _, want := range []string{`id="section-nav"`, `id="task-nav"`, "Лабораторные", "Обучение", "Контест", "Мои посылки"} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("workspace page missing %q", want)
+		}
+	}
+	if strings.Contains(page, `class="sections"`) {
+		t.Fatal("old flat .sections nav must be gone")
+	}
+
+	// Раздел по умолчанию — первый (lab): открыта его задача по умолчанию.
+	if !strings.Contains(page, `<option value="lab" selected>`) {
+		t.Fatal("default section lab must be selected")
+	}
+
+	// ?section=contest: открывается первая задача контеста, активен раздел contest.
+	page = get(t, "/?section=contest")
+	if !strings.Contains(page, `<option value="contest" selected>`) {
+		t.Fatal("section=contest must select the contest tab")
+	}
+	if !strings.Contains(page, `<option value="two_sum" selected>`) {
+		t.Fatal("section=contest must open its default task")
+	}
+
+	// ?task=reverse_slice: активен раздел training и подсвечена задача.
+	page = get(t, "/?task=reverse_slice")
+	if !strings.Contains(page, `<option value="training" selected>`) {
+		t.Fatal("task=reverse_slice must activate the training tab")
+	}
+	if !strings.Contains(page, `<option value="reverse_slice" selected>`) {
+		t.Fatal("task=reverse_slice must be the selected task")
+	}
+}
+
 func TestStudentLabFlow(t *testing.T) {
 	env := setupE2E(t)
 

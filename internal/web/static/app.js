@@ -176,7 +176,7 @@
     const list = document.getElementById('attempts-list');
     list.innerHTML = '';
     if (!attempts.length) {
-      list.innerHTML = '<p class="muted">Попыток пока нет.</p>';
+      list.innerHTML = '<p class="muted">Посылок пока нет.</p>';
       return;
     }
     attempts.slice().reverse().forEach((a, idx) => {
