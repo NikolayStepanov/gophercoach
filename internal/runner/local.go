@@ -3,40 +3,39 @@ package runner
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
-	"gophercoach/internal/labs"
+	"gophercoach/internal/tasks"
 )
 
-// LocalRunner запускает go test и линтер в локальной временной папке.
+// LocalRunner запускает проверку решения локальным процессом с ограничением времени и параллелизма.
 type LocalRunner struct {
 	opts Options
 	sem  chan struct{}
 }
 
 // Check проверяет решение локальным процессом с ограничением времени и параллелизма.
-func (r *LocalRunner) Check(ctx context.Context, lab *labs.Lab, code string) (*TestResult, error) {
-	if err := acquire(ctx, r.sem); err != nil {
+func (r *LocalRunner) Check(ctx context.Context, task *tasks.Task, code string) (*TestResult, error) {
+	start := time.Now()
+	res, err := dispatchCheck(ctx, r.sem, task, code, r.checkFunctions, r.checkStdio)
+	if err != nil {
 		return nil, err
 	}
-	defer release(r.sem)
+	res.Duration = time.Since(start)
+	return res, nil
+}
 
-	start := time.Now()
-	if err := Validate(code, lab); err != nil {
-		return &TestResult{
-			Status:   StatusRejected,
-			Output:   err.Error(),
-			Duration: time.Since(start),
-		}, nil
-	}
-
-	dir, cleanup, err := prepareWorkspace(lab, code, r.opts.StudentLintPath)
+// checkFunctions проверяет решение через go test с автотестами задания.
+func (r *LocalRunner) checkFunctions(ctx context.Context, task *tasks.Task, code string) (*TestResult, error) {
+	dir, cleanup, err := prepareFunctionsWorkspace(task, code, r.opts.StudentLintPath)
 	if err != nil {
 		return nil, err
 	}
@@ -71,14 +70,75 @@ func (r *LocalRunner) Check(ctx context.Context, lab *labs.Lab, code string) (*T
 		Total:       passed + len(failed),
 		FailedTests: failed,
 		Output:      truncateOutput(logOut, 8192),
-		Duration:    time.Since(start),
 	}
 
 	if compiled && !timedOut && r.opts.StudentLintPath != "" {
 		res.LintWarnings = r.runLint(ctx, dir)
 	}
-
 	return res, nil
+}
+
+// checkStdio собирает программу студента и прогоняет её по тестам «вход/вывод».
+func (r *LocalRunner) checkStdio(ctx context.Context, task *tasks.Task, code string) (*TestResult, error) {
+	dir, cleanup, err := prepareStdioWorkspace(task, code, r.opts.StudentLintPath)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+
+	checkCtx, cancel := context.WithTimeout(ctx, r.opts.Timeout)
+	defer cancel()
+
+	binName := "bin"
+	if runtime.GOOS == "windows" {
+		binName = "bin.exe"
+	}
+	build := exec.CommandContext(checkCtx, "go", "build", "-o", binName, ".")
+	build.Dir = dir
+	build.Env = sanitizedEnv()
+	var buildErr bytes.Buffer
+	build.Stderr = &buildErr
+	if err := build.Run(); err != nil {
+		return &TestResult{
+			Status: StatusCompileError,
+			Output: truncateOutput(buildErr.String(), 8192),
+		}, nil
+	}
+
+	outcomes := make([]stdioOutcome, len(task.StdioTests))
+	for i, test := range task.StdioTests {
+		outcomes[i] = r.runStdioTest(checkCtx, dir, binName, task, test)
+	}
+	res := summarizeStdio(checkCtx, task, outcomes)
+
+	if res.Status != StatusCompileError && checkCtx.Err() == nil && r.opts.StudentLintPath != "" {
+		res.LintWarnings = r.runLint(ctx, dir)
+	}
+	return res, nil
+}
+
+func (r *LocalRunner) runStdioTest(ctx context.Context, dir, binName string, task *tasks.Task, test tasks.StdioTest) stdioOutcome {
+	testCtx, cancel := context.WithTimeout(ctx, time.Duration(testTimeLimitMs(task))*time.Millisecond)
+	defer cancel()
+	cmd := exec.CommandContext(testCtx, "."+string(filepath.Separator)+binName) // #nosec G204 -- бинарник собран из проверенного кода студента.
+	cmd.Dir = dir
+	cmd.Env = sanitizedEnv()
+	cmd.Stdin = strings.NewReader(test.Input)
+	var stdout, stderr limitedBuffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	outcome := stdioOutcome{stdout: stdout.String(), stderr: stderr.String()}
+	if testCtx.Err() == context.DeadlineExceeded {
+		outcome.timedOut = true
+		return outcome
+	}
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
+		outcome.exitCode = exitErr.ExitCode()
+	} else if err != nil {
+		outcome.exitCode = -1
+	}
+	return outcome
 }
 
 func (r *LocalRunner) runLint(ctx context.Context, dir string) []LintWarning {

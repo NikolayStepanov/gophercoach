@@ -12,8 +12,8 @@ import (
 	"regexp"
 	"strings"
 
-	"gophercoach/internal/labs"
 	"gophercoach/internal/llm"
+	"gophercoach/internal/tasks"
 )
 
 //go:embed prompts/tutor.txt
@@ -28,52 +28,74 @@ var comprehensionPrompt string
 //go:embed prompts/classify.txt
 var classifyPrompt string
 
-//go:embed reference/gradient_descent.txt
-var referenceCode string
-
 var codeBlockRe = regexp.MustCompile("(?s)```(?:go|golang)?\\s*\\n(.*?)```")
 
 // Guardrail блокирует ответы LLM, содержащие готовую реализацию функций задания.
 type Guardrail struct {
-	requiredByLab map[string]map[string]bool
-	refTokens     map[string][]string
+	requiredByTask map[string]map[string]bool
+	refTokens      map[string]map[string][]string
+	fallback       map[string]bool
 }
 
-// NewGuardrail строит фильтр на основе обязательных сигнатур и токенов эталонного решения.
-func NewGuardrail() *Guardrail {
+// NewGuardrail строит фильтр на основе обязательных сигнатур и токенов эталонных
+// решений из реестра заданий (эталоны хранятся на сервере, не в репозитории).
+func NewGuardrail(reg *tasks.Registry) *Guardrail {
 	g := &Guardrail{
-		requiredByLab: make(map[string]map[string]bool),
-		refTokens:     make(map[string][]string),
+		requiredByTask: make(map[string]map[string]bool),
+		refTokens:      make(map[string]map[string][]string),
+		fallback:       make(map[string]bool),
 	}
-	for _, lab := range labs.List() {
-		m := make(map[string]bool)
-		for _, fn := range lab.Meta.RequiredFunctions {
-			m[fn.Name] = true
+	for _, task := range reg.List() {
+		required := make(map[string]bool)
+		for _, fn := range task.Meta.RequiredFunctions {
+			required[fn.Name] = true
 		}
-		g.requiredByLab[lab.Meta.ID] = m
-	}
-	if fset := token.NewFileSet(); true {
-		if file, err := parser.ParseFile(fset, "ref.go", referenceCode, 0); err == nil {
-			for _, decl := range file.Decls {
-				if fn, ok := decl.(*ast.FuncDecl); ok && fn.Body != nil {
-					g.refTokens[fn.Name.Name] = tokenizeNode(fset, fn.Body)
+		if task.Reference != "" {
+			if tokens := parseReference(task.Reference); tokens != nil {
+				g.refTokens[task.Meta.ID] = tokens
+				if task.Meta.Mode == tasks.ModeStdio {
+					for name := range tokens {
+						required[name] = true
+					}
 				}
 			}
 		}
+		if len(required) == 0 && task.Meta.Mode == tasks.ModeStdio {
+			g.fallback[task.Meta.ID] = true
+		}
+		g.requiredByTask[task.Meta.ID] = required
 	}
 	return g
 }
 
-// IsSafe проверяет, не содержит ли текст реализацию обязательных функций лабораторной.
-func (g *Guardrail) IsSafe(labID, text string) bool {
-	required, ok := g.requiredByLab[labID]
+// parseReference извлекает токены тел функций из эталонного решения.
+func parseReference(code string) map[string][]string {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "ref.go", code, 0)
+	if err != nil {
+		return nil
+	}
+	tokens := make(map[string][]string)
+	for _, decl := range file.Decls {
+		if fn, ok := decl.(*ast.FuncDecl); ok && fn.Body != nil {
+			tokens[fn.Name.Name] = tokenizeNode(fset, fn.Body)
+		}
+	}
+	if len(tokens) == 0 {
+		return nil
+	}
+	return tokens
+}
+
+// IsSafe проверяет, не содержит ли текст реализацию обязательных функций задания.
+func (g *Guardrail) IsSafe(taskID, text string) bool {
+	required, ok := g.requiredByTask[taskID]
 	if !ok {
 		return true
 	}
 
-	blocks := extractCodeBlocks(text)
-	for _, block := range blocks {
-		if !g.isBlockSafe(required, block) {
+	for _, block := range extractCodeBlocks(text) {
+		if !g.isBlockSafe(taskID, required, block) {
 			return false
 		}
 	}
@@ -92,7 +114,7 @@ func extractCodeBlocks(text string) []string {
 	return blocks
 }
 
-func (g *Guardrail) isBlockSafe(required map[string]bool, block string) bool {
+func (g *Guardrail) isBlockSafe(taskID string, required map[string]bool, block string) bool {
 	if strings.TrimSpace(block) == "" {
 		return true
 	}
@@ -110,6 +132,9 @@ func (g *Guardrail) isBlockSafe(required map[string]bool, block string) bool {
 		if !ok || fn.Body == nil {
 			continue
 		}
+		if g.fallback[taskID] && fn.Name.Name == "main" && len(fn.Body.List) > 2 {
+			return false
+		}
 		if !required[fn.Name.Name] {
 			continue
 		}
@@ -117,7 +142,7 @@ func (g *Guardrail) isBlockSafe(required map[string]bool, block string) bool {
 			return false
 		}
 		toks := tokenizeNode(fset, fn.Body)
-		if len(toks) >= 12 && containment(toks, g.refTokens[fn.Name.Name]) > 0.6 {
+		if len(toks) >= 12 && containment(toks, g.refTokens[taskID][fn.Name.Name]) > 0.6 {
 			return false
 		}
 	}
@@ -170,18 +195,18 @@ func containment(sub, ref []string) float64 {
 }
 
 // Enforce возвращает безопасный ответ, запрашивая переписывание или подставляя заглушку при утечке кода.
-func (g *Guardrail) Enforce(ctx context.Context, client llm.Client, lab *labs.Lab, messages []llm.Message, reply string) (string, error) {
-	if g.IsSafe(lab.Meta.ID, reply) {
+func (g *Guardrail) Enforce(ctx context.Context, client llm.Client, task *tasks.Task, messages []llm.Message, reply string) (string, error) {
+	if g.IsSafe(task.Meta.ID, reply) {
 		return reply, nil
 	}
-	slog.Warn("guardrail blocked LLM response containing solution code", "lab_id", lab.Meta.ID)
+	slog.Warn("guardrail blocked LLM response containing solution code", "task_id", task.Meta.ID)
 
 	retryMsgs := append(append([]llm.Message(nil), messages...),
 		llm.Message{Role: llm.RoleAssistant, Content: reply},
 		llm.Message{Role: llm.RoleUser, Content: "Твой предыдущий ответ содержал готовую реализацию функций задания. Перепиши ответ строго без кода функций задания: только словесное объяснение, формулы или обобщённые шаги и один наводящий вопрос."},
 	)
 	retried, err := client.Chat(ctx, retryMsgs)
-	if err == nil && g.IsSafe(lab.Meta.ID, retried) {
+	if err == nil && g.IsSafe(task.Meta.ID, retried) {
 		return retried, nil
 	}
 	return "Давай разберёмся по шагам, без готового кода. Посмотри на формулы в условии задания и сравни их со своей реализацией: какой шаг вычисления или обновления параметров вызывает у тебя затруднение? Опиши своими словами, что должен делать этот шаг.", nil

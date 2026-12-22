@@ -9,7 +9,17 @@ import (
 
 	"gophercoach/internal/runner"
 	"gophercoach/internal/storage"
+	"gophercoach/internal/tasks"
 )
+
+func testRegistry(t *testing.T) *tasks.Registry {
+	t.Helper()
+	reg, err := tasks.New(tasks.Options{Dir: filepath.Join("..", "..", "testdata", "tasks")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return reg
+}
 
 func TestGeneratorWritesReport(t *testing.T) {
 	ctx := context.Background()
@@ -25,7 +35,7 @@ func TestGeneratorWritesReport(t *testing.T) {
 	}
 	if _, err = store.CreateAttempt(ctx, &storage.Attempt{
 		StudentCode: code,
-		LabID:       "gradient_descent",
+		TaskID:      "gradient_descent",
 		Code:        "package main\nfunc main() {}\n",
 		Status:      runner.StatusFailed,
 		PassedTests: 3,
@@ -38,7 +48,7 @@ func TestGeneratorWritesReport(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	gen := NewGenerator(store, filepath.Join(t.TempDir(), "results"))
+	gen := NewGenerator(store, testRegistry(t), filepath.Join(t.TempDir(), "results"))
 	if err = gen.Generate(ctx, code, "gradient_descent"); err != nil {
 		t.Fatal(err)
 	}

@@ -1,0 +1,14 @@
+id: task_04
+number: 4
+round: main
+title: "ASCII-роботы"
+source: "Route 256 (зима 2024), основной раунд; условие: techpoint.ozon.ru, зеркало — github.com/ivangurin/ozon-route-256-contest-go (task4)"
+statement: task.md
+io_format: stdin/stdout
+test_count: 17
+tests_path: "вне репозитория: C:/Teaching/AI/files/Contest/4/tests (файлы N — вход, N.a — ожидаемый вывод)"
+solution: solution.go
+solution_origin: "эталон ivangurin (проходит все тесты)"
+variants: "variants/original_4.go — исходное пользовательское решение; проходит все 17 тестов (точное сравнение с .a давало ложные падения — маршруты валидны, но отличаются от авторских)"
+checker: robots
+checker_note: "ответ неуникален: назначение роботов по углам произвольное, длина маршрутов не минимизируется — точное сравнение с .a некорректно, вывод проверяется валидатором (см. _tools/verify_solutions.py)"

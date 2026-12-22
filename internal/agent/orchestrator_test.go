@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"gophercoach/internal/labs"
 	"gophercoach/internal/llm"
 	"gophercoach/internal/runner"
 	"gophercoach/internal/storage"
+	"gophercoach/internal/tasks"
 )
 
 type spyLLM struct {
@@ -49,6 +49,15 @@ func (failingLLM) Chat(_ context.Context, _ []llm.Message) (string, error) {
 	return "", errors.New("openai error (status 401): invalid API key")
 }
 
+func testRegistry(t *testing.T) *tasks.Registry {
+	t.Helper()
+	reg, err := tasks.New(tasks.Options{Dir: filepath.Join("..", "..", "testdata", "tasks")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return reg
+}
+
 func setupOrchestrator(t *testing.T) (*Orchestrator, *spyLLM, *storage.Store) {
 	t.Helper()
 	store, err := storage.OpenApp(filepath.Join(t.TempDir(), "app.db"))
@@ -62,7 +71,7 @@ func setupOrchestrator(t *testing.T) (*Orchestrator, *spyLLM, *storage.Store) {
 		t.Fatal(err)
 	}
 	spy := &spyLLM{inner: &llm.MockClient{}}
-	orch := NewOrchestrator(store, r, nil)
+	orch := NewOrchestrator(store, r, testRegistry(t), nil)
 	return orch, spy, store
 }
 
@@ -95,7 +104,7 @@ func TestOrchestratorRoutingAndNoPIIToLLM(t *testing.T) {
 	if refusal.AgentRole != "tutor" || !strings.Contains(refusal.Reply, "не выдаю готовый код") {
 		t.Fatalf("expected code refusal, got %+v", refusal)
 	}
-	if !NewGuardrail().IsSafe("gradient_descent", refusal.Reply) {
+	if !NewGuardrail(testRegistry(t)).IsSafe("gradient_descent", refusal.Reply) {
 		t.Fatalf("refusal leaked code: %s", refusal.Reply)
 	}
 
@@ -165,13 +174,18 @@ func TestOrchestratorRecommendsTeacherAfterFiveFailures(t *testing.T) {
 	}
 }
 
-func TestLabsRegistry(t *testing.T) {
-	lab, err := labs.Get("gradient_descent")
+func TestTasksRegistry(t *testing.T) {
+	reg := testRegistry(t)
+	lab, err := reg.Get("gradient_descent")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(lab.Meta.RequiredFunctions) != 2 {
 		t.Fatalf("unexpected required functions: %+v", lab.Meta.RequiredFunctions)
+	}
+	sections := reg.Sections()
+	if len(sections) != 3 {
+		t.Fatalf("expected 3 sections, got %v", sections)
 	}
 }
 

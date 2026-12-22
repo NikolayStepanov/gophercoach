@@ -18,6 +18,7 @@ services:
       INTERNAL_API_TOKEN: "${INTERNAL_API_TOKEN:-dev-internal-token}"
       DB_PATH: "/app/data/gophercoach.db"
       RESULTS_DIR: "/app/results"
+      TASKS_DIR: "${TASKS_DIR:-/app/tasks}"
       MAXBOT_INTERNAL_URL: "http://maxbot:8081"
       RUNNER_MODE: "${RUNNER_MODE:-local}"
       LLM_PROVIDER: "${LLM_PROVIDER:-mock}"
@@ -33,6 +34,7 @@ services:
     volumes:
       - app-data:/app/data
       - app-results:/app/results
+      - app-tasks:/app/tasks
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
       interval: 10s
@@ -75,4 +77,5 @@ services:
 volumes:
   app-data:
   app-results:
+  app-tasks:
   maxbot-data:

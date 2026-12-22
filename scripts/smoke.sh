@@ -99,40 +99,70 @@ code="$(curl -s -o /dev/null -w '%{http_code}' -c "$STUDENT2_JAR" -d "student_co
 [ "$code" = "303" ]
 step "Student logins ($STUDENT_CODE, $STUDENT2_CODE)"
 
-curl -fsS -b "$STUDENT_JAR" "$SERVER_URL/" > "$WORK/lab.html"
-"$PYTHON" - "$WORK/lab.html" <<'PY'
+curl -fsS -b "$STUDENT_JAR" "$SERVER_URL/" > "$WORK/workspace.html"
+"$PYTHON" - "$WORK/workspace.html" <<'PY'
 import sys
 html = open(sys.argv[1], encoding="utf-8").read()
 for tab in ('data-tab="task"', 'data-tab="history"', 'data-tab="solution"', 'data-tab="chat"'):
     assert tab in html, f"missing {tab}"
 assert 'data-tab="theory"' not in html, "theory tab should be removed"
 assert 'class="math-' in html or "katex" in html, "task LaTeX was not rendered"
+for section in ('Лабораторные', 'Обучение', 'Контест'):
+    assert section in html, f"missing section {section}"
 PY
-step "Lab page renders workspace tabs and KaTeX formulas"
+step "Lab page renders workspace tabs, KaTeX formulas and three sections"
 
-state="$(curl -fsS -b "$STUDENT_JAR" "$SERVER_URL/api/v1/labs/gradient_descent/state")"
+state="$(curl -fsS -b "$STUDENT_JAR" "$SERVER_URL/api/v1/tasks/gradient_descent/state")"
 json_check 'import json,sys; d=json.loads(sys.argv[1]); assert "attempts" in d and "messages" in d and "state" in d' "$state"
-step "GET /api/v1/labs/gradient_descent/state"
+step "GET /api/v1/tasks/gradient_descent/state"
 
 chat_resp="$(curl -fsS -b "$STUDENT_JAR" -H 'Content-Type: application/json' \
   -d '{"message":"Объясни формулу градиентного спуска и роль learning rate"}' \
-  "$SERVER_URL/api/v1/labs/gradient_descent/chat")"
+  "$SERVER_URL/api/v1/tasks/gradient_descent/chat")"
 json_check 'import json,sys; d=json.loads(sys.argv[1]); h=d.get("reply_html",""); assert "<p>" in h or "math-" in h or "katex" in h; assert "<script" not in h.lower()' "$chat_resp"
 step "POST /chat returns safe rendered reply_html"
 
 wrong_code="$("$PYTHON" -c 'import json,sys; print(json.dumps({"code": open(sys.argv[1], encoding="utf-8").read()}))' "$ROOT_DIR/testdata/gradient_descent/wrong_sign.go")"
-sub_wrong="$(curl -fsS -b "$STUDENT_JAR" -H 'Content-Type: application/json' -d "$wrong_code" "$SERVER_URL/api/v1/labs/gradient_descent/submit")"
+sub_wrong="$(curl -fsS -b "$STUDENT_JAR" -H 'Content-Type: application/json' -d "$wrong_code" "$SERVER_URL/api/v1/tasks/gradient_descent/submit")"
 json_check 'import json,sys; d=json.loads(sys.argv[1]); assert d["result"]["status"] == "failed", d["result"]["status"]; assert d["reply_html"]' "$sub_wrong"
 step "Submit wrong_sign.go -> failed with agent feedback"
 
 correct_code="$("$PYTHON" -c 'import json,sys; print(json.dumps({"code": open(sys.argv[1], encoding="utf-8").read()}))' "$ROOT_DIR/testdata/gradient_descent/correct.go")"
-sub_ok="$(curl -fsS -b "$STUDENT_JAR" -H 'Content-Type: application/json' -d "$correct_code" "$SERVER_URL/api/v1/labs/gradient_descent/submit")"
+sub_ok="$(curl -fsS -b "$STUDENT_JAR" -H 'Content-Type: application/json' -d "$correct_code" "$SERVER_URL/api/v1/tasks/gradient_descent/submit")"
 json_check 'import json,sys; d=json.loads(sys.argv[1]); assert d["result"]["status"] == "passed", d["result"]["status"]; assert d["state"]["pending_comprehension"] is True' "$sub_ok"
 step "Submit correct.go -> passed and comprehension question pending"
 
 summary="$(curl -fsS -H "X-Internal-Token: $INTERNAL_API_TOKEN" "$SERVER_URL/api/v1/internal/students/$STUDENT_CODE/summary")"
 json_check 'import json,sys; d=json.loads(sys.argv[1]); assert d["status"] == "passed" and d["attempts"] == 2, d' "$summary"
 step "Internal summary reports passed after 2 attempts"
+
+training_code="$("$PYTHON" -c 'import json,sys; print(json.dumps({"code": """package main
+
+func Reverse(nums []int) []int {
+	out := make([]int, len(nums))
+	for i, v := range nums {
+		out[len(nums)-1-i] = v
+	}
+	return out
+}
+
+func main() {}
+"""}))')"
+train_ok="$(curl -fsS -b "$STUDENT_JAR" -H 'Content-Type: application/json' -d "$training_code" "$SERVER_URL/api/v1/tasks/reverse_slice/submit")"
+json_check 'import json,sys; d=json.loads(sys.argv[1]); assert d["result"]["status"] == "passed", d["result"]["status"]' "$train_ok"
+step "Training task reverse_slice -> passed"
+
+stdio_ok="$(curl -fsS -b "$STUDENT_JAR" -H 'Content-Type: application/json' \
+  -d "$("$PYTHON" -c 'import json,sys; print(json.dumps({"code": open(sys.argv[1], encoding="utf-8").read()}))' "$ROOT_DIR/testdata/tasks/two_sum/reference.go")" \
+  "$SERVER_URL/api/v1/tasks/two_sum/submit")"
+json_check 'import json,sys; d=json.loads(sys.argv[1]); assert d["result"]["status"] == "passed", d["result"]' "$stdio_ok"
+step "Stdio task two_sum (correct) -> passed"
+
+stdio_wrong="$(curl -fsS -b "$STUDENT_JAR" -H 'Content-Type: application/json' \
+  -d '{"code":"package main\n\nimport \"fmt\"\n\nfunc main() { fmt.Println(\"NO\") }\n"}' \
+  "$SERVER_URL/api/v1/tasks/two_sum/submit")"
+json_check 'import json,sys; d=json.loads(sys.argv[1]); assert d["result"]["status"] == "failed" and d["result"]["passed"] < d["result"]["total"], d["result"]' "$stdio_wrong"
+step "Stdio task two_sum (wrong) -> failed"
 
 code="$(curl -s -o /dev/null -w '%{http_code}' -d 'token=wrong-token' "$SERVER_URL/teacher/login")"
 [ "$code" = "403" ]
@@ -159,7 +189,7 @@ PY
 step "Teacher student card shows attempts"
 
 code="$(curl -s -o /dev/null -w '%{http_code}' -b "$TEACHER_JAR" \
-  -d "student_code=$STUDENT_CODE" -d "lab_id=gradient_descent" -d "grade=5" -d "comment=Smoke test" \
+  -d "student_code=$STUDENT_CODE" -d "task_id=gradient_descent" -d "grade=5" -d "comment=Smoke test" \
   "$SERVER_URL/teacher/grade")"
 [ "$code" = "303" ]
 report_file="$RESULTS_DIR/$STUDENT_CODE/gradient_descent/report.md"

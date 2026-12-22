@@ -1,15 +1,18 @@
 package runner
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
-	"gophercoach/internal/labs"
+	"gophercoach/internal/tasks"
 )
 
 // DockerRunner запускает проверку в одноразовом контейнере без сети.
@@ -19,22 +22,19 @@ type DockerRunner struct {
 }
 
 // Check проверяет решение в изолированном Docker-контейнере.
-func (r *DockerRunner) Check(ctx context.Context, lab *labs.Lab, code string) (*TestResult, error) {
-	if err := acquire(ctx, r.sem); err != nil {
+func (r *DockerRunner) Check(ctx context.Context, task *tasks.Task, code string) (*TestResult, error) {
+	start := time.Now()
+	res, err := dispatchCheck(ctx, r.sem, task, code, r.checkFunctions, r.checkStdio)
+	if err != nil {
 		return nil, err
 	}
-	defer release(r.sem)
+	res.Duration = time.Since(start)
+	return res, nil
+}
 
-	start := time.Now()
-	if err := Validate(code, lab); err != nil {
-		return &TestResult{
-			Status:   StatusRejected,
-			Output:   err.Error(),
-			Duration: time.Since(start),
-		}, nil
-	}
-
-	dir, cleanup, err := prepareWorkspace(lab, code, r.opts.StudentLintPath)
+// checkFunctions проверяет решение через go test внутри контейнера.
+func (r *DockerRunner) checkFunctions(ctx context.Context, task *tasks.Task, code string) (*TestResult, error) {
+	dir, cleanup, err := prepareFunctionsWorkspace(task, code, r.opts.StudentLintPath)
 	if err != nil {
 		return nil, err
 	}
@@ -82,14 +82,133 @@ func (r *DockerRunner) Check(ctx context.Context, lab *labs.Lab, code string) (*
 		Total:       passed + len(failed),
 		FailedTests: failed,
 		Output:      truncateOutput(logOut, 8192),
-		Duration:    time.Since(start),
 	}
 
 	if compiled && !timedOut && r.opts.StudentLintPath != "" {
 		res.LintWarnings = r.runLint(ctx, mount)
 	}
-
 	return res, nil
+}
+
+// checkStdio собирает программу студента в контейнере и прогоняет её
+// по тестам «вход/вывод» с помощью сгенерированного shell-скрипта.
+func (r *DockerRunner) checkStdio(ctx context.Context, task *tasks.Task, code string) (*TestResult, error) {
+	dir, cleanup, err := prepareStdioWorkspace(task, code, r.opts.StudentLintPath)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+
+	if err := writeFile(dir, "check.sh", stdioCheckScript(testTimeLimitMs(task))); err != nil {
+		return nil, err
+	}
+	mount := filepath.ToSlash(dir) + ":/work"
+	checkCtx, cancel := context.WithTimeout(ctx, r.opts.Timeout)
+	defer cancel()
+
+	args := []string{
+		"run", "--rm",
+		"--network", "none",
+		"--memory=256m",
+		"--cpus=1",
+		"--pids-limit=128",
+		"-v", mount,
+		"-w", "/work",
+		r.opts.DockerImage,
+		"sh", "check.sh",
+	}
+	cmd := exec.CommandContext(checkCtx, "docker", args...) // #nosec G204 -- аргументы формируются из внутренних проверенных параметров.
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	runErr := cmd.Run()
+
+	outcomes, buildFailed, buildLog := parseStdioScriptOutput(dir, task, stdout.String())
+	if buildFailed {
+		if buildLog == "" {
+			buildLog = stderr.String()
+		}
+		return &TestResult{
+			Status: StatusCompileError,
+			Output: truncateOutput(buildLog, 8192),
+		}, nil
+	}
+	if runErr != nil && checkCtx.Err() == nil {
+		return nil, fmt.Errorf("docker stdio check failed: %s", truncateOutput(stderr.String(), 512))
+	}
+	res := summarizeStdio(checkCtx, task, outcomes)
+
+	if res.Status != StatusCompileError && checkCtx.Err() == nil && r.opts.StudentLintPath != "" {
+		res.LintWarnings = r.runLint(ctx, mount)
+	}
+	return res, nil
+}
+
+// stdioCheckScript собирает программу и прогоняет тесты, печатая машиночитаемые
+// маркеры и сохраняя вывод каждого теста в файлы got_<N> / err_<N>.
+func stdioCheckScript(timeoutMs int) string {
+	secs := max((timeoutMs+999)/1000, 1)
+	return fmt.Sprintf(`#!/bin/sh
+set -u
+if ! go build -o bin . 2> build.err; then
+  echo __BUILD_FAILED__
+  cat build.err
+  exit 0
+fi
+for input in tests/*; do
+  case "$input" in
+    *.a) continue ;;
+  esac
+  name="${input#tests/}"
+  timeout %d ./bin < "$input" > "got_${name}" 2> "err_${name}"
+  echo "__RESULT__${name} $?"
+done
+`, secs)
+}
+
+// parseStdioScriptOutput разбирает маркеры скрипта и читает файлы вывода тестов.
+func parseStdioScriptOutput(dir string, task *tasks.Task, scriptOut string) (outcomes []stdioOutcome, buildFailed bool, buildLog string) {
+	outcomes = make([]stdioOutcome, len(task.StdioTests))
+	exits := make(map[string]int)
+	scanner := bufio.NewScanner(strings.NewReader(scriptOut))
+	buildLines := false
+	for scanner.Scan() {
+		line := scanner.Text()
+		switch {
+		case line == "__BUILD_FAILED__":
+			buildFailed = true
+			buildLines = true
+		case buildLines:
+			buildLog += line + "\n"
+		case strings.HasPrefix(line, "__RESULT__"):
+			name, codeStr, _ := strings.Cut(strings.TrimPrefix(line, "__RESULT__"), " ")
+			code, _ := strconv.Atoi(strings.TrimSpace(codeStr))
+			exits[name] = code
+		}
+	}
+	for i, test := range task.StdioTests {
+		code, ok := exits[test.Name]
+		if !ok {
+			outcomes[i].exitCode = -1
+			continue
+		}
+		if code == 124 {
+			outcomes[i].timedOut = true
+			continue
+		}
+		outcomes[i].exitCode = code
+		outcomes[i].stdout = readWorkspaceFile(dir, "got_"+test.Name)
+		outcomes[i].stderr = readWorkspaceFile(dir, "err_"+test.Name)
+	}
+	return outcomes, buildFailed, buildLog
+}
+
+func readWorkspaceFile(dir, name string) string {
+	b, err := os.ReadFile(filepath.Join(dir, name)) // #nosec G304 -- имя формируется из проверенных данных задания.
+	if err != nil {
+		return ""
+	}
+	return string(b)
 }
 
 func (r *DockerRunner) runLint(ctx context.Context, mount string) []LintWarning {

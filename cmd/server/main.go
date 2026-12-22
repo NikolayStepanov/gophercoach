@@ -18,6 +18,7 @@ import (
 	"gophercoach/internal/runner"
 	"gophercoach/internal/server"
 	"gophercoach/internal/storage"
+	"gophercoach/internal/tasks"
 )
 
 func main() {
@@ -42,6 +43,14 @@ func run() error {
 	}
 	defer func() { _ = store.Close() }()
 
+	registry, err := tasks.New(tasks.Options{Dir: cfg.TasksDir})
+	if err != nil {
+		return fmt.Errorf("load tasks: %w", err)
+	}
+	if incomplete := registry.Incomplete(); len(incomplete) > 0 {
+		slog.Warn("tasks without configured tests", "tasks", incomplete)
+	}
+
 	r, err := runner.New(cfg.RunnerMode, runner.Options{
 		Timeout:         cfg.CheckTimeout,
 		MaxConcurrent:   cfg.MaxConcurrent,
@@ -53,10 +62,10 @@ func run() error {
 
 	llmFactory := llm.NewSessionFactory(cfg)
 
-	reports := report.NewGenerator(store, cfg.ResultsDir)
-	orch := agent.NewOrchestrator(store, r, func(ctx context.Context, studentCode, labID string) {
-		if repErr := reports.Generate(ctx, studentCode, labID); repErr != nil {
-			slog.Error("generate report failed", "student_code", studentCode, "lab_id", labID, "error", repErr)
+	reports := report.NewGenerator(store, registry, cfg.ResultsDir)
+	orch := agent.NewOrchestrator(store, r, registry, func(ctx context.Context, studentCode, taskID string) {
+		if repErr := reports.Generate(ctx, studentCode, taskID); repErr != nil {
+			slog.Error("generate report failed", "student_code", studentCode, "task_id", taskID, "error", repErr)
 		}
 	})
 
@@ -65,7 +74,7 @@ func run() error {
 		return fmt.Errorf("init code verifier: %w", err)
 	}
 
-	srv, err := server.New(cfg, store, orch, llmFactory, reports, verifier)
+	srv, err := server.New(cfg, store, orch, registry, llmFactory, reports, verifier)
 	if err != nil {
 		return fmt.Errorf("init http server: %w", err)
 	}

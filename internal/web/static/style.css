@@ -34,6 +34,31 @@ code, pre, textarea { font-family: ui-monospace, SFMono-Regular, Consolas, monos
 .lab-title { font-weight: 400; color: var(--muted); }
 .user-box { display: flex; align-items: center; gap: 0.75rem; }
 
+.sections {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.25rem;
+  padding: 0.45rem 1.5rem;
+  background: var(--panel-bg);
+  border-bottom: 1px solid var(--border);
+}
+.section-group { display: flex; align-items: center; flex-wrap: wrap; gap: 0.3rem; }
+.section-label { font-size: 0.78rem; font-weight: 700; color: var(--muted); text-transform: uppercase; margin-right: 0.15rem; }
+.task-chip {
+  display: inline-block;
+  padding: 0.2rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 0.85rem;
+  color: var(--text);
+  text-decoration: none;
+  background: #fff;
+}
+.task-chip:hover { border-color: var(--primary); color: var(--primary); }
+.task-chip.active { background: var(--primary); border-color: var(--primary); color: #fff; font-weight: 600; }
+.tasks-missing { padding: 3rem 1.5rem; text-align: center; color: var(--muted); }
+
 body.lab-page {
   display: flex;
   flex-direction: column;

@@ -1,5 +1,6 @@
 (function () {
-  const labID = document.body.dataset.labId;
+  const taskID = document.body.dataset.taskId;
+  if (!taskID) return;
   const LAYOUT_KEY = 'gophercoach.layout.v1';
 
   const editor = CodeMirror.fromTextArea(document.getElementById('code-editor'), {
@@ -232,7 +233,7 @@
 
   async function loadState() {
     try {
-      const resp = await fetch(`/api/v1/labs/${labID}/state`);
+      const resp = await fetch(`/api/v1/tasks/${taskID}/state`);
       if (!resp.ok) return;
       const data = await resp.json();
       renderAttempts(data.attempts || []);
@@ -249,7 +250,7 @@
     btn.disabled = true;
     btn.textContent = 'Проверяю…';
     try {
-      const resp = await fetch(`/api/v1/labs/${labID}/submit`, {
+      const resp = await fetch(`/api/v1/tasks/${taskID}/submit`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ code: editor.getValue() }),
@@ -287,7 +288,7 @@
     input.value = '';
     addMessage('user', 'user', message);
     try {
-      const resp = await fetch(`/api/v1/labs/${labID}/chat`, {
+      const resp = await fetch(`/api/v1/tasks/${taskID}/chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ message }),

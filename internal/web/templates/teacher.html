@@ -25,8 +25,21 @@
   </main>
   {{else}}
   <main class="teacher-layout">
+    {{if .Nav}}
+    <nav class="sections" aria-label="Задачи">
+      {{range .Nav}}
+      <div class="section-group">
+        <span class="section-label">{{.Label}}</span>
+        {{range .Tasks}}
+        <a class="task-chip{{if $.Task}}{{if eq $.Task.Meta.ID .Meta.ID}} active{{end}}{{end}}" href="/teacher?task={{.Meta.ID}}">{{.Meta.ShortTitle}}</a>
+        {{end}}
+      </div>
+      {{end}}
+    </nav>
+    {{end}}
+    {{if .Task}}
     <section class="panel">
-      <h2>Студенты ({{.Lab.Meta.ShortTitle}})</h2>
+      <h2>Студенты ({{.Task.Meta.ShortTitle}})</h2>
       <p class="muted">Чтобы узнать ФИО студента по идентификатору, отправьте боту MAX команду <code>/who SL-XXXXXX</code>.</p>
       <table class="students-table">
         <thead>
@@ -40,7 +53,7 @@
             <td>{{.Attempts}}</td>
             <td>{{.PassedTests}} / {{.TotalTests}}</td>
             <td>{{if .Grade}}{{.Grade}}{{else}}—{{end}}</td>
-            <td><a class="btn btn-secondary" href="/teacher?student={{.StudentCode}}">Открыть</a></td>
+            <td><a class="btn btn-secondary" href="/teacher?task={{$.Task.Meta.ID}}&student={{.StudentCode}}">Открыть</a></td>
           </tr>
           {{else}}
           <tr><td colspan="6" class="muted">Студентов пока нет.</td></tr>
@@ -54,7 +67,7 @@
       <h2>Работа студента <code>{{.Selected.StudentCode}}</code></h2>
       <form method="post" action="/teacher/grade" class="grade-form">
         <input type="hidden" name="student_code" value="{{.Selected.StudentCode}}">
-        <input type="hidden" name="lab_id" value="{{.Lab.Meta.ID}}">
+        <input type="hidden" name="task_id" value="{{.Task.Meta.ID}}">
         <label>Оценка
           <select name="grade">
             <option value="">—</option>
@@ -85,6 +98,7 @@
       <p class="muted">Попыток пока нет.</p>
       {{end}}
     </section>
+    {{end}}
     {{end}}
   </main>
   <script src="/static/vendor/highlight/highlight.min.js"></script>

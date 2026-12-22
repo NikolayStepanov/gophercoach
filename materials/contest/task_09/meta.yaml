@@ -1,0 +1,12 @@
+id: task_09
+number: 9
+round: training
+title: "Анализ игрового поля"
+source: "Route 256 (зима 2024), тренировочный раунд; условие: techpoint.ozon.ru, зеркало — github.com/ivangurin/ozon-route-256-contest-go (training_task9)"
+statement: task.md
+io_format: stdin/stdout
+test_count: 75
+tests_path: "вне репозитория: C:/Teaching/AI/files/Contest/9/tests (файлы N — вход, N.a — ожидаемый вывод)"
+solution: solution.go
+solution_origin: "эталон ivangurin (проходит все тесты); исходное пользовательское решение отсутствовало (заглушка)"
+checker: exact

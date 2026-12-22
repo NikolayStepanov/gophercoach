@@ -1,0 +1,12 @@
+id: task_03
+number: 3
+round: main
+title: "Система высокой нагрузки"
+source: "Route 256 (зима 2024), основной раунд; условие: techpoint.ozon.ru, зеркало — github.com/ivangurin/ozon-route-256-contest-go (task3)"
+statement: task.md
+io_format: stdin/stdout
+test_count: 15
+tests_path: "вне репозитория: C:/Teaching/AI/files/Contest/3/tests (файлы N — вход, N.a — ожидаемый вывод)"
+solution: solution.go
+solution_origin: "пользовательское (проходит все тесты)"
+checker: exact

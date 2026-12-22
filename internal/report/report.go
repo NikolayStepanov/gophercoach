@@ -10,52 +10,53 @@ import (
 	"strings"
 	"text/template"
 
-	"gophercoach/internal/labs"
 	"gophercoach/internal/storage"
+	"gophercoach/internal/tasks"
 )
 
 // Generator формирует Markdown-отчёты о работе студентов в каталоге results/.
 type Generator struct {
 	store      *storage.Store
+	registry   *tasks.Registry
 	resultsDir string
 }
 
 // NewGenerator создаёт генератор отчётов.
-func NewGenerator(store *storage.Store, resultsDir string) *Generator {
-	return &Generator{store: store, resultsDir: resultsDir}
+func NewGenerator(store *storage.Store, registry *tasks.Registry, resultsDir string) *Generator {
+	return &Generator{store: store, registry: registry, resultsDir: resultsDir}
 }
 
 // Path возвращает путь к файлу отчёта, проверяя формат идентификатора студента.
-func (g *Generator) Path(studentCode, labID string) (string, error) {
+func (g *Generator) Path(studentCode, taskID string) (string, error) {
 	if !storage.CodeRegexp.MatchString(studentCode) {
 		return "", fmt.Errorf("invalid student code %q", studentCode)
 	}
-	if _, err := labs.Get(labID); err != nil {
-		return "", fmt.Errorf("get lab: %w", err)
+	if _, err := g.registry.Get(taskID); err != nil {
+		return "", fmt.Errorf("get task: %w", err)
 	}
-	return filepath.Join(g.resultsDir, studentCode, labID, "report.md"), nil
+	return filepath.Join(g.resultsDir, studentCode, taskID, "report.md"), nil
 }
 
 // Generate пересоздаёт отчёт по последним попыткам, диалогу и оценке преподавателя.
-func (g *Generator) Generate(ctx context.Context, studentCode, labID string) error {
-	outPath, err := g.Path(studentCode, labID)
+func (g *Generator) Generate(ctx context.Context, studentCode, taskID string) error {
+	outPath, err := g.Path(studentCode, taskID)
 	if err != nil {
 		return err
 	}
-	lab, err := labs.Get(labID)
+	task, err := g.registry.Get(taskID)
 	if err != nil {
-		return fmt.Errorf("get lab: %w", err)
+		return fmt.Errorf("get task: %w", err)
 	}
 
-	attempts, err := g.store.ListAttempts(ctx, studentCode, labID)
+	attempts, err := g.store.ListAttempts(ctx, studentCode, taskID)
 	if err != nil {
 		return fmt.Errorf("list attempts: %w", err)
 	}
-	state, err := g.store.GetDialogState(ctx, studentCode, labID)
+	state, err := g.store.GetDialogState(ctx, studentCode, taskID)
 	if err != nil {
 		return fmt.Errorf("get dialog state: %w", err)
 	}
-	sum, err := g.store.GetStudentSummary(ctx, studentCode, labID)
+	sum, err := g.store.GetStudentSummary(ctx, studentCode, taskID)
 	if errors.Is(err, storage.ErrNotFound) {
 		return nil
 	}
@@ -63,7 +64,7 @@ func (g *Generator) Generate(ctx context.Context, studentCode, labID string) err
 		return fmt.Errorf("get student summary: %w", err)
 	}
 
-	data := buildViewData(lab, sum, state, attempts)
+	data := buildViewData(task, sum, state, attempts)
 	var buf bytes.Buffer
 	if err := reportTemplate.Execute(&buf, data); err != nil {
 		return fmt.Errorf("render report: %w", err)
@@ -95,8 +96,8 @@ type attemptRow struct {
 
 type viewData struct {
 	StudentCode   string
-	LabTitle      string
-	LabID         string
+	TaskTitle     string
+	TaskID        string
 	UpdatedAt     string
 	StatusLabel   string
 	AttemptsCount int
@@ -110,7 +111,7 @@ type viewData struct {
 	FinalCode     string
 }
 
-func buildViewData(lab *labs.Lab, sum *storage.StudentSummary, st *storage.DialogState, attempts []*storage.Attempt) viewData {
+func buildViewData(task *tasks.Task, sum *storage.StudentSummary, st *storage.DialogState, attempts []*storage.Attempt) viewData {
 	statusLabels := map[string]string{ // #nosec G101 -- UI status labels, not credentials
 		"not_started":   "Не начата",
 		"passed":        "Пройдена (`passed`)",
@@ -126,8 +127,8 @@ func buildViewData(lab *labs.Lab, sum *storage.StudentSummary, st *storage.Dialo
 
 	data := viewData{
 		StudentCode:   sum.StudentCode,
-		LabTitle:      lab.Meta.ShortTitle,
-		LabID:         lab.Meta.ID,
+		TaskTitle:     task.Meta.ShortTitle,
+		TaskID:        task.Meta.ID,
 		UpdatedAt:     sum.UpdatedAt.Local().Format("2006-01-02 15:04:05"),
 		StatusLabel:   label,
 		AttemptsCount: sum.Attempts,
@@ -183,7 +184,7 @@ func buildViewData(lab *labs.Lab, sum *storage.StudentSummary, st *storage.Dialo
 		data.FinalCode = a.Code
 	}
 	if data.FinalCode == "" {
-		data.FinalCode = lab.Template
+		data.FinalCode = task.Template
 	}
 	return data
 }
@@ -211,7 +212,7 @@ func summarizeFailure(a *storage.Attempt) string {
 var reportTemplate = template.Must(template.New("report.md").Parse(`# Отчёт о проделанной работе студента
 
 - **Идентификатор студента:** ` + "`{{.StudentCode}}`" + `
-- **Лабораторная работа:** {{.LabTitle}} (` + "`{{.LabID}}`" + `)
+- **Задание:** {{.TaskTitle}} (` + "`{{.TaskID}}`" + `)
 - **Дата последнего обновления:** {{.UpdatedAt}}
 - **Технический статус:** {{.StatusLabel}}
 - **Всего попыток:** {{.AttemptsCount}}

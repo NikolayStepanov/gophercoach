@@ -1,10 +1,11 @@
 package server
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
-	"gophercoach/internal/labs"
+	"gophercoach/internal/tasks"
 )
 
 func TestRenderMarkdownMath(t *testing.T) {
@@ -68,12 +69,16 @@ func TestRenderMarkdownMath(t *testing.T) {
 }
 
 func TestLabTaskFormulasRenderAsMath(t *testing.T) {
-	lab, err := labs.Get("gradient_descent")
+	reg, err := tasks.New(tasks.Options{Dir: filepath.Join("..", "..", "testdata", "tasks")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lab, err := reg.Get("gradient_descent")
 	if err != nil {
 		t.Fatal(err)
 	}
 	s := &Server{md: newMarkdownRenderer()}
-	got := string(s.renderMarkdown(lab.Task))
+	got := string(s.renderMarkdown(lab.Statement))
 	if strings.Count(got, `class="math-display"`) < 5 {
 		t.Fatalf("expected at least 5 display formulas in task.md, got:\n%s", got)
 	}

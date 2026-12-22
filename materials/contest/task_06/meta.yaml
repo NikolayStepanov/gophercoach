@@ -1,0 +1,15 @@
+id: task_06
+number: 6
+round: main
+title: "Хорошие отметки"
+source: "Route 256 (зима 2024), основной раунд; условие: techpoint.ozon.ru, зеркало — github.com/ivangurin/ozon-route-256-contest-go (task6)"
+statement: task.md
+io_format: stdin/stdout
+test_count: 10
+tests_path: "вне репозитория: C:/Teaching/AI/files/Contest/6/tests2 (файлы N — вход, N.a — ожидаемый вывод)"
+tests_note: "в Contest/6/tests лежит подмножество этих тестов (6 шт.) и посторонний файл 6.go (копия решения)"
+solution: solution.go
+solution_origin: "написано для проекта, проходит все 10 тестов; эталон ivangurin субоптимален (на тесте 13 ~15% кейсов хуже офиц. ответов) и сохранён в _reference/ivangurin/task6/main.go"
+variants: "variants/original_6.go — исходное пользовательское (4/10); variants/6.1.go … 6.8.go — переработанные варианты (лучшие 6.1/6.8 — 8/10; 6.2 и 6.4 не компилируются — незавершённые правки)"
+checker: marks
+checker_note: "ответ неуникален (условие: «выведите любой из них») — проверяется, что минимум после удаления выбранной строки и столбца равен оптимуму (см. _tools/verify_solutions.py)"

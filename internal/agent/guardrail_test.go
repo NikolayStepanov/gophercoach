@@ -7,7 +7,7 @@ import (
 )
 
 func TestGuardrailBlocksReferenceImplementation(t *testing.T) {
-	g := NewGuardrail()
+	g := NewGuardrail(testRegistry(t))
 	raw, err := os.ReadFile(filepath.Join("..", "..", "testdata", "gradient_descent", "correct.go"))
 	if err != nil {
 		t.Fatal(err)
@@ -27,7 +27,7 @@ func TestGuardrailBlocksReferenceImplementation(t *testing.T) {
 }
 
 func TestGuardrailAllowsFormulasAndGenericExamples(t *testing.T) {
-	g := NewGuardrail()
+	g := NewGuardrail(testRegistry(t))
 	safe := "Градиент вычисляется по формуле `∂L/∂w = (2/n)·Σ(ŷ_i − y_i)·x_i`. Обновляй параметр вычитанием градиента.\n" +
 		"Небольшой пример на числах: если ошибка равна 2, а признак равен 3, вклад в градиент равен 12."
 	if !g.IsSafe("gradient_descent", safe) {

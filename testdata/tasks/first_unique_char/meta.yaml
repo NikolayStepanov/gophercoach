@@ -1,0 +1,17 @@
+id: first_unique_char
+section: training
+mode: functions
+title: "Обучение. Первый неповторяющийся символ"
+short_title: "Первый уникальный символ"
+goal: "Закрепить подсчёт встречаемости в map и порядок обхода строки."
+signatures:
+  - "func FirstUniqueChar(s string) (rune, bool)"
+required_functions:
+  - name: FirstUniqueChar
+    params: ["string"]
+    results: ["rune", "bool"]
+constraints:
+  - "Пакет main, только стандартная библиотека Go."
+  - "Максимальный размер файла решения — 64 КБ."
+  - "Строка рассматривается как последовательность рун."
+pass_criteria: "Все автоматические тесты завершаются успешно."

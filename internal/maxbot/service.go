@@ -100,7 +100,7 @@ func (s *Service) Handle(ctx context.Context, userID int64, username, displayNam
 
 type studentSummary struct {
 	StudentCode string `json:"student_code"`
-	LabID       string `json:"lab_id"`
+	TaskID      string `json:"task_id"`
 	Status      string `json:"status"`
 	Attempts    int    `json:"attempts"`
 	PassedTests int    `json:"passed_tests"`
@@ -138,7 +138,7 @@ func (s *Service) fetchReport(ctx context.Context, code string) string {
 	}
 	return fmt.Sprintf(
 		"Отчёт по %s (%s):\n• Статус: %s\n• Попыток: %d\n• Тестов пройдено: %d / %d\n• Оценка преподавателя: %s",
-		sum.StudentCode, sum.LabID, sum.Status, sum.Attempts, sum.PassedTests, sum.TotalTests, grade,
+		sum.StudentCode, sum.TaskID, sum.Status, sum.Attempts, sum.PassedTests, sum.TotalTests, grade,
 	)
 }
 

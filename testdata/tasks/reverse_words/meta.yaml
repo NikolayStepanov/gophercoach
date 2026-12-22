@@ -1,0 +1,17 @@
+id: reverse_words
+section: training
+mode: functions
+title: "Обучение. Перевёрнутые слова"
+short_title: "Перевёрнутые слова"
+goal: "Научиться разбивать строку на слова и собирать её обратно в обратном порядке."
+signatures:
+  - "func ReverseWords(s string) string"
+required_functions:
+  - name: ReverseWords
+    params: ["string"]
+    results: ["string"]
+constraints:
+  - "Пакет main, только стандартная библиотека Go."
+  - "Максимальный размер файла решения — 64 КБ."
+  - "Слова разделены ровно одним пробелом, краевых пробелов нет."
+pass_criteria: "Все автоматические тесты завершаются успешно."

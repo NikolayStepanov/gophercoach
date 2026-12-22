@@ -6,7 +6,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/env.sh"
 
 echo "==> Checking formatting (gofumpt)"
-unformatted=$(gofumpt -l .)
+unformatted=$(gofumpt -l cmd internal)
 if [ -n "$unformatted" ]; then
   echo "The following files are not formatted with gofumpt:"
   echo "$unformatted"

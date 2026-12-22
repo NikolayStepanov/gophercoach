@@ -1,0 +1,15 @@
+id: task_08
+number: 8
+round: training
+title: "3-Покер"
+source: "Route 256 (зима 2024), тренировочный раунд; условие: techpoint.ozon.ru, зеркало — github.com/ivangurin/ozon-route-256-contest-go (training_task8)"
+statement: task.md
+io_format: stdin/stdout
+limits: "1000 мс / 256 МБ (по techpoint)"
+test_count: 22
+tests_path: "вне репозитория: C:/Teaching/AI/files/Contest/8/tests (файлы N — вход, N.a — ожидаемый вывод)"
+solution: solution.go
+solution_origin: "эталон ivangurin (проходит все тесты)"
+variants: "variants/original_8.go — исходное пользовательское решение (почти все тесты не проходят)"
+checker: multiset
+checker_note: "условие: «выводить описания можно в любом порядке» — сравниваем мультимножество строк вывода"

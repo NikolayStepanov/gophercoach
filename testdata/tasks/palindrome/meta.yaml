@@ -1,0 +1,17 @@
+id: palindrome
+section: training
+mode: functions
+title: "Обучение. Палиндром"
+short_title: "Палиндром"
+goal: "Научиться работать с рунами строки и сравнивать символы без учёта регистра."
+signatures:
+  - "func IsPalindrome(s string) bool"
+required_functions:
+  - name: IsPalindrome
+    params: ["string"]
+    results: ["bool"]
+constraints:
+  - "Пакет main, только стандартная библиотека Go."
+  - "Максимальный размер файла решения — 64 КБ."
+  - "Регистр символов не учитывается (юникод)."
+pass_criteria: "Все автоматические тесты завершаются успешно."

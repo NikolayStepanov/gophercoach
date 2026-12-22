@@ -16,7 +16,7 @@ lint:
 	$(GO_ENV) $(GOLANGCI) run --config $(PROJECT_CONFIG) ./...
 
 fmt:
-	gofumpt -w .
+	gofumpt -w cmd internal
 
 vet:
 	$(GO_ENV) $(GO) vet ./...

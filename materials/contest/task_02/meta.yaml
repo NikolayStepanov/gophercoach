@@ -1,0 +1,13 @@
+id: task_02
+number: 2
+round: main
+title: "Ошибка округления"
+source: "Route 256 (зима 2024), основной раунд; условие: techpoint.ozon.ru, зеркало — github.com/ivangurin/ozon-route-256-contest-go (task2)"
+statement: task.md
+io_format: stdin/stdout
+limits: "3000 мс / 256 МБ (по techpoint)"
+test_count: 19
+tests_path: "вне репозитория: C:/Teaching/AI/files/Contest/2/tests (файлы N — вход, N.a — ожидаемый вывод)"
+solution: solution.go
+solution_origin: "пользовательское (проходит все тесты)"
+checker: exact

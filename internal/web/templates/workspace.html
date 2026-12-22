@@ -3,22 +3,36 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>{{.Lab.Meta.ShortTitle}} — GopherCoach</title>
+  <title>{{if .Task}}{{.Task.Meta.ShortTitle}}{{else}}GopherCoach{{end}} — GopherCoach</title>
   <link rel="stylesheet" href="/static/vendor/codemirror/codemirror.min.css">
   <link rel="stylesheet" href="/static/vendor/highlight/github.min.css">
   <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
   <link rel="stylesheet" href="/static/style.css">
 </head>
-<body class="lab-page" data-lab-id="{{.Lab.Meta.ID}}" data-student-code="{{.StudentCode}}">
+<body class="lab-page" data-task-id="{{if .Task}}{{.Task.Meta.ID}}{{end}}" data-student-code="{{.StudentCode}}">
   <header class="topbar">
-    <div class="brand">GopherCoach <span class="lab-title">/ {{.Lab.Meta.Title}}</span></div>
+    <div class="brand">GopherCoach <span class="lab-title">/ {{if .Task}}{{.Task.Meta.Title}}{{else}}Рабочая область{{end}}</span></div>
     <div class="user-box">
       <span class="badge">{{.StudentCode}}</span>
       <form method="post" action="/logout"><button class="btn btn-link" type="submit">Выйти</button></form>
     </div>
   </header>
 
-  <nav class="tabs" aria-label="Разделы лабораторной">
+  {{if .Nav}}
+  <nav class="sections" aria-label="Разделы и задачи">
+    {{range .Nav}}
+    <div class="section-group">
+      <span class="section-label">{{.Label}}</span>
+      {{range .Tasks}}
+      <a class="task-chip{{if $.Task}}{{if eq $.Task.Meta.ID .Meta.ID}} active{{end}}{{end}}" href="/?task={{.Meta.ID}}">{{.Meta.ShortTitle}}</a>
+      {{end}}
+    </div>
+    {{end}}
+  </nav>
+  {{end}}
+
+  {{if .Task}}
+  <nav class="tabs" aria-label="Вкладки задания">
     <button class="tab-btn" data-tab="task" type="button" aria-pressed="false">Задание</button>
     <button class="tab-btn" data-tab="history" type="button" aria-pressed="false">История попыток (<span id="attempt-count">0</span>)</button>
     <span class="tabs-separator" aria-hidden="true"></span>
@@ -45,7 +59,7 @@
         </div>
       </div>
       <div class="editor-wrap" id="editor-wrap">
-        <textarea id="code-editor">{{.Lab.Template}}</textarea>
+        <textarea id="code-editor">{{.Task.Template}}</textarea>
       </div>
       <div id="result-panel" class="result-panel hidden">
         <div class="result-summary">
@@ -64,7 +78,7 @@
     <section class="panel panel-chat" id="panel-chat" data-panel="chat" hidden>
       <div id="chat-messages" class="chat-messages markdown-body"></div>
       <div id="chat-suggestions" class="chat-suggestions">
-        <button class="btn btn-secondary suggestion-btn" type="button" data-question="Объясни кратко теорию по этой лабораторной работе">Объясни теорию кратко</button>
+        <button class="btn btn-secondary suggestion-btn" type="button" data-question="Объясни кратко теорию по этому заданию">Объясни теорию кратко</button>
         <button class="btn btn-secondary suggestion-btn" type="button" data-question="С чего начать решение? Подскажи первый шаг, не давая готовый код">С чего начать решение?</button>
         <button class="btn btn-secondary suggestion-btn" type="button" data-question="Как работает автоматическая проверка решения?">Как работает проверка?</button>
       </div>
@@ -85,5 +99,10 @@
   <script src="/static/vendor/highlight/go.min.js"></script>
   <script src="/static/vendor/katex/katex.min.js"></script>
   <script src="/static/app.js"></script>
+  {{else}}
+  <main class="workspace-empty tasks-missing">
+    <p>Задания ещё не настроены. Обратитесь к преподавателю.</p>
+  </main>
+  {{end}}
 </body>
 </html>

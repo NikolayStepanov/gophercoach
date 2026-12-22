@@ -1,0 +1,17 @@
+id: word_frequency
+section: training
+mode: functions
+title: "Обучение. Частота слов"
+short_title: "Частота слов"
+goal: "Научиться использовать map для подсчёта количества элементов."
+signatures:
+  - "func WordFrequency(s string) map[string]int"
+required_functions:
+  - name: WordFrequency
+    params: ["string"]
+    results: ["map[string]int"]
+constraints:
+  - "Пакет main, только стандартная библиотека Go."
+  - "Максимальный размер файла решения — 64 КБ."
+  - "Слова разделены одиночными пробелами; слова приводятся к нижнему регистру."
+pass_criteria: "Все автоматические тесты завершаются успешно."

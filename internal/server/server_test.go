@@ -23,6 +23,7 @@ import (
 	"gophercoach/internal/report"
 	"gophercoach/internal/runner"
 	"gophercoach/internal/storage"
+	"gophercoach/internal/tasks"
 )
 
 type e2eEnv struct {
@@ -65,10 +66,14 @@ func setupE2EWithConfig(t *testing.T, cfg *config.Config) *e2eEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registry, err := tasks.New(tasks.Options{Dir: filepath.Join("..", "..", "testdata", "tasks")})
+	if err != nil {
+		t.Fatal(err)
+	}
 	resultsDir := filepath.Join(tmp, "results")
-	reports := report.NewGenerator(appStore, resultsDir)
-	orch := agent.NewOrchestrator(appStore, r, func(ctx context.Context, studentCode, labID string) {
-		if repErr := reports.Generate(ctx, studentCode, labID); repErr != nil {
+	reports := report.NewGenerator(appStore, registry, resultsDir)
+	orch := agent.NewOrchestrator(appStore, r, registry, func(ctx context.Context, studentCode, taskID string) {
+		if repErr := reports.Generate(ctx, studentCode, taskID); repErr != nil {
 			t.Errorf("generate report: %v", repErr)
 		}
 	})
@@ -86,7 +91,7 @@ func setupE2EWithConfig(t *testing.T, cfg *config.Config) *e2eEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv, err := New(cfg, appStore, orch, llmFactory, reports, verifier)
+	srv, err := New(cfg, appStore, orch, registry, llmFactory, reports, verifier)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,20 +152,20 @@ func readFixture(t *testing.T, name string) string {
 
 func passLab(t *testing.T, env *e2eEnv) {
 	t.Helper()
-	resp := postJSON(t, env.client, env.appURL+"/api/v1/labs/gradient_descent/submit", map[string]string{"code": readFixture(t, "wrong_sign.go")})
+	resp := postJSON(t, env.client, env.appURL+"/api/v1/tasks/gradient_descent/submit", map[string]string{"code": readFixture(t, "wrong_sign.go")})
 	var subResp agent.SubmitResponse
 	decodeBody(t, resp, &subResp)
 	if subResp.Result.Status != runner.StatusFailed {
 		t.Fatalf("expected failed, got %+v", subResp.Result)
 	}
 
-	resp = postJSON(t, env.client, env.appURL+"/api/v1/labs/gradient_descent/submit", map[string]string{"code": readFixture(t, "correct.go")})
+	resp = postJSON(t, env.client, env.appURL+"/api/v1/tasks/gradient_descent/submit", map[string]string{"code": readFixture(t, "correct.go")})
 	decodeBody(t, resp, &subResp)
 	if subResp.Result.Status != runner.StatusPassed || !subResp.State.PendingComprehension {
 		t.Fatalf("expected passed, got %+v", subResp)
 	}
 
-	resp = postJSON(t, env.client, env.appURL+"/api/v1/labs/gradient_descent/chat", map[string]string{"message": "Градиент вычитают, чтобы уменьшить ошибку."})
+	resp = postJSON(t, env.client, env.appURL+"/api/v1/tasks/gradient_descent/chat", map[string]string{"message": "Градиент вычитают, чтобы уменьшить ошибку."})
 	var chatResp agent.ChatResponse
 	decodeBody(t, resp, &chatResp)
 	if chatResp.AgentRole != "comprehension" || chatResp.State.PendingComprehension {
@@ -217,7 +222,7 @@ func TestTeacherGradingAndInternalSummary(t *testing.T) {
 
 	resp, err = env.client.PostForm(env.appURL+"/teacher/grade", url.Values{
 		"student_code": {code},
-		"lab_id":       {"gradient_descent"},
+		"task_id":      {"gradient_descent"},
 		"grade":        {"5"},
 		"comment":      {"Отличная работа"},
 	})
@@ -303,7 +308,7 @@ func TestLabPageAndChatRendering(t *testing.T) {
 		}
 	}
 
-	resp = postJSON(t, env.client, env.appURL+"/api/v1/labs/gradient_descent/chat", map[string]string{
+	resp = postJSON(t, env.client, env.appURL+"/api/v1/tasks/gradient_descent/chat", map[string]string{
 		"message": "<script>alert(1)</script> Объясни скорость обучения lr",
 	})
 	var chatResp struct {
@@ -315,7 +320,7 @@ func TestLabPageAndChatRendering(t *testing.T) {
 		t.Fatalf("unexpected chat reply_html: %+v", chatResp)
 	}
 
-	resp, err = env.client.Get(env.appURL + "/api/v1/labs/gradient_descent/state")
+	resp, err = env.client.Get(env.appURL + "/api/v1/tasks/gradient_descent/state")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -476,9 +481,9 @@ func TestStudentAPIKeySessions(t *testing.T) {
 		}
 	}
 
-	resp = postJSON(t, client1, env.appURL+"/api/v1/labs/gradient_descent/chat", map[string]string{"message": "Объясни знак градиента"})
+	resp = postJSON(t, client1, env.appURL+"/api/v1/tasks/gradient_descent/chat", map[string]string{"message": "Объясни знак градиента"})
 	_ = resp.Body.Close()
-	resp = postJSON(t, client2, env.appURL+"/api/v1/labs/gradient_descent/chat", map[string]string{"message": "Объясни скорость обучения"})
+	resp = postJSON(t, client2, env.appURL+"/api/v1/tasks/gradient_descent/chat", map[string]string{"message": "Объясни скорость обучения"})
 	_ = resp.Body.Close()
 
 	mu.Lock()
@@ -501,7 +506,7 @@ func TestStudentAPIKeySessions(t *testing.T) {
 		}
 	}
 	client1.Jar.SetCookies(u1, cookies)
-	resp, err = client1.Post(env.appURL+"/api/v1/labs/gradient_descent/chat", "application/json", strings.NewReader(`{"message":"привет"}`))
+	resp, err = client1.Post(env.appURL+"/api/v1/tasks/gradient_descent/chat", "application/json", strings.NewReader(`{"message":"привет"}`))
 	if err != nil {
 		t.Fatal(err)
 	}

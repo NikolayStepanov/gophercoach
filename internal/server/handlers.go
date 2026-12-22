@@ -4,16 +4,17 @@ import (
 	"context"
 	"crypto/subtle"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
 	"time"
 
 	"gophercoach/internal/agent"
-	"gophercoach/internal/labs"
 	"gophercoach/internal/llm"
 	"gophercoach/internal/runner"
 	"gophercoach/internal/storage"
+	"gophercoach/internal/tasks"
 )
 
 const sessionTTL = 24 * time.Hour
@@ -129,25 +130,65 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }
 
-func (s *Server) handleLabPage(w http.ResponseWriter, r *http.Request) {
+// navSection — раздел с задачами для навигации (страница студента и панель преподавателя).
+type navSection struct {
+	Section tasks.Section
+	Label   string
+	Tasks   []*tasks.Task
+}
+
+func (s *Server) navSections() []navSection {
+	sections := s.registry.Sections()
+	out := make([]navSection, 0, len(sections))
+	for _, section := range sections {
+		out = append(out, navSection{
+			Section: section,
+			Label:   section.Label(),
+			Tasks:   s.registry.ListBySection(section),
+		})
+	}
+	return out
+}
+
+// resolveTask выбирает задание по параметру запроса или возвращает задание
+// по умолчанию раздела lab.
+func (s *Server) resolveTask(r *http.Request) (*tasks.Task, error) {
+	taskID := r.URL.Query().Get("task")
+	if taskID != "" {
+		task, err := s.registry.Get(taskID)
+		if err != nil {
+			return nil, fmt.Errorf("get task: %w", err)
+		}
+		return task, nil
+	}
+	if def := s.registry.Default(tasks.SectionLab); def != nil {
+		return def, nil
+	}
+	if all := s.registry.List(); len(all) > 0 {
+		return all[0], nil
+	}
+	return nil, errors.New("задания не настроены")
+}
+
+func (s *Server) handleWorkspacePage(w http.ResponseWriter, r *http.Request) {
 	student, ok := s.currentStudent(r)
 	if !ok {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
-	labID := r.URL.Query().Get("lab")
-	if labID == "" {
-		labID = "gradient_descent"
-	}
-	lab, err := labs.Get(labID)
+	task, err := s.resolveTask(r)
 	if err != nil {
-		http.NotFound(w, r)
+		_ = s.tmpl.ExecuteTemplate(w, "workspace.html", map[string]any{
+			"StudentCode": student,
+			"Nav":         s.navSections(),
+		})
 		return
 	}
-	_ = s.tmpl.ExecuteTemplate(w, "lab.html", map[string]any{
+	_ = s.tmpl.ExecuteTemplate(w, "workspace.html", map[string]any{
 		"StudentCode": student,
-		"Lab":         lab,
-		"TaskHTML":    s.renderMarkdown(lab.Task),
+		"Task":        task,
+		"TaskHTML":    s.renderMarkdown(task.Statement),
+		"Nav":         s.navSections(),
 	})
 }
 
@@ -156,22 +197,22 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	labID := r.PathValue("id")
-	if _, err := labs.Get(labID); err != nil {
-		writeError(w, http.StatusNotFound, "Лабораторная не найдена")
+	taskID := r.PathValue("id")
+	if _, err := s.registry.Get(taskID); err != nil {
+		writeError(w, http.StatusNotFound, "Задание не найдено")
 		return
 	}
-	attempts, err := s.store.ListAttempts(r.Context(), student, labID)
+	attempts, err := s.store.ListAttempts(r.Context(), student, taskID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Ошибка загрузки попыток")
 		return
 	}
-	msgs, err := s.store.ListMessages(r.Context(), student, labID, 50)
+	msgs, err := s.store.ListMessages(r.Context(), student, taskID, 50)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Ошибка загрузки сообщений")
 		return
 	}
-	st, err := s.store.GetDialogState(r.Context(), student, labID)
+	st, err := s.store.GetDialogState(r.Context(), student, taskID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Ошибка загрузки состояния")
 		return
@@ -250,7 +291,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	}
 	resp, err := s.orch.HandleChat(r.Context(), client, student, r.PathValue("id"), req.Message)
 	if err != nil {
-		slog.Warn("handle chat failed", "lab_id", r.PathValue("id"), "error", err)
+		slog.Warn("handle chat failed", "task_id", r.PathValue("id"), "error", err)
 		writeError(w, http.StatusBadGateway, "Не удалось получить ответ ИИ-агента. Попробуйте позже или войдите заново с другим ключом.")
 		return
 	}
@@ -267,27 +308,30 @@ func (s *Server) handleTeacher(w http.ResponseWriter, r *http.Request) {
 		_ = s.tmpl.ExecuteTemplate(w, "teacher.html", map[string]any{"Authenticated": false})
 		return
 	}
-	labID := "gradient_descent"
-	lab, err := labs.Get(labID)
+	task, err := s.resolveTask(r)
 	if err != nil {
-		http.NotFound(w, r)
+		_ = s.tmpl.ExecuteTemplate(w, "teacher.html", map[string]any{
+			"Authenticated": true,
+			"Nav":           s.navSections(),
+		})
 		return
 	}
-	students, err := s.store.ListStudentProgress(r.Context(), labID)
+	students, err := s.store.ListStudentProgress(r.Context(), task.Meta.ID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Ошибка загрузки студентов")
 		return
 	}
 	data := map[string]any{
 		"Authenticated": true,
-		"Lab":           lab,
+		"Task":          task,
+		"Nav":           s.navSections(),
 		"Students":      students,
 	}
 	selectedCode := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("student")))
 	if storage.CodeRegexp.MatchString(selectedCode) {
-		attempts, err := s.store.ListAttempts(r.Context(), selectedCode, labID)
+		attempts, err := s.store.ListAttempts(r.Context(), selectedCode, task.Meta.ID)
 		if err == nil {
-			sum, sumErr := s.store.GetStudentSummary(r.Context(), selectedCode, labID)
+			sum, sumErr := s.store.GetStudentSummary(r.Context(), selectedCode, task.Meta.ID)
 			if sumErr == nil {
 				data["Selected"] = sum
 				data["GradeInfo"] = sum
@@ -319,20 +363,20 @@ func (s *Server) handleTeacherGrade(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	code := strings.ToUpper(strings.TrimSpace(r.FormValue("student_code")))
-	labID := r.FormValue("lab_id")
+	taskID := r.FormValue("task_id")
 	if !storage.CodeRegexp.MatchString(code) {
 		writeError(w, http.StatusBadRequest, "Некорректный идентификатор")
 		return
 	}
-	if err := s.store.SaveGrade(r.Context(), code, labID, r.FormValue("grade"), r.FormValue("comment")); err != nil {
+	if err := s.store.SaveGrade(r.Context(), code, taskID, r.FormValue("grade"), r.FormValue("comment")); err != nil {
 		writeError(w, http.StatusInternalServerError, "Ошибка сохранения оценки")
 		return
 	}
-	if err := s.reports.Generate(r.Context(), code, labID); err != nil {
+	if err := s.reports.Generate(r.Context(), code, taskID); err != nil {
 		writeError(w, http.StatusInternalServerError, "Ошибка обновления отчёта")
 		return
 	}
-	http.Redirect(w, r, "/teacher?student="+code, http.StatusSeeOther) // #nosec G710 -- code validated by CodeRegexp
+	http.Redirect(w, r, "/teacher?task="+taskID+"&student="+code, http.StatusSeeOther) // #nosec G710 -- code validated by CodeRegexp
 }
 
 func (s *Server) handleInternalSummary(w http.ResponseWriter, r *http.Request) {
@@ -346,7 +390,12 @@ func (s *Server) handleInternalSummary(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid code")
 		return
 	}
-	sum, err := s.store.GetStudentSummary(r.Context(), code, "gradient_descent")
+	task, err := s.resolveTask(r)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "task not found")
+		return
+	}
+	sum, err := s.store.GetStudentSummary(r.Context(), code, task.Meta.ID)
 	if errors.Is(err, storage.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "student not found")
 		return

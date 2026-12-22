@@ -1,0 +1,17 @@
+id: max_subarray_sum
+section: training
+mode: functions
+title: "Обучение. Максимальная сумма подмассива"
+short_title: "Максимальная сумма подмассива"
+goal: "Освоить алгоритм Кадане — поиск максимальной суммы непрерывного подмассива за один проход."
+signatures:
+  - "func MaxSubarraySum(nums []int) int"
+required_functions:
+  - name: MaxSubarraySum
+    params: ["[]int"]
+    results: ["int"]
+constraints:
+  - "Пакет main, только стандартная библиотека Go."
+  - "Максимальный размер файла решения — 64 КБ."
+  - "Слайс nums непустой."
+pass_criteria: "Все автоматические тесты завершаются успешно."

@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"gophercoach/internal/labs"
+	"gophercoach/internal/tasks"
 )
 
 var forbiddenImports = map[string]bool{
@@ -23,8 +23,8 @@ var forbiddenImports = map[string]bool{
 	"os/signal": true,
 }
 
-// Validate проверяет размер, пакет, импорты и сигнатуры функций до компиляции.
-func Validate(code string, lab *labs.Lab) error {
+// Validate проверяет размер, пакет, импорты и режимные требования до компиляции.
+func Validate(code string, task *tasks.Task) error {
 	if code == "" {
 		return fmt.Errorf("файл решения пуст")
 	}
@@ -52,6 +52,23 @@ func Validate(code string, lab *labs.Lab) error {
 		}
 	}
 
+	if task.Meta.Mode == tasks.ModeStdio {
+		return validateStdioEntrypoint(file)
+	}
+	return validateSignatures(fset, file, task)
+}
+
+// validateStdioEntrypoint требует от stdin/stdout-решения функции main.
+func validateStdioEntrypoint(file *ast.File) error {
+	for _, decl := range file.Decls {
+		if fn, ok := decl.(*ast.FuncDecl); ok && fn.Name.Name == "main" && fn.Recv == nil {
+			return nil
+		}
+	}
+	return fmt.Errorf("не найдена функция main — программа должна читать stdin и писать в stdout")
+}
+
+func validateSignatures(fset *token.FileSet, file *ast.File, task *tasks.Task) error {
 	funcs := make(map[string]*ast.FuncDecl)
 	for _, decl := range file.Decls {
 		if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil {
@@ -59,7 +76,7 @@ func Validate(code string, lab *labs.Lab) error {
 		}
 	}
 
-	for _, req := range lab.Meta.RequiredFunctions {
+	for _, req := range task.Meta.RequiredFunctions {
 		fn, ok := funcs[req.Name]
 		if !ok {
 			return fmt.Errorf("не найдена обязательная функция %s", req.Name)
@@ -67,10 +84,9 @@ func Validate(code string, lab *labs.Lab) error {
 		params := flattenFieldTypes(fset, fn.Type.Params)
 		results := flattenFieldTypes(fset, fn.Type.Results)
 		if !equalStrings(params, req.Params) || !equalStrings(results, req.Results) {
-			return fmt.Errorf("сигнатура функции %s не совпадает с требуемой: %s", req.Name, strings.Join(lab.Meta.Signatures, "; "))
+			return fmt.Errorf("сигнатура функции %s не совпадает с требуемой: %s", req.Name, strings.Join(task.Meta.Signatures, "; "))
 		}
 	}
-
 	return nil
 }
 

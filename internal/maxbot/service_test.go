@@ -66,7 +66,7 @@ func TestServiceTeacherCommands(t *testing.T) {
 		}
 		_ = json.NewEncoder(w).Encode(studentSummary{
 			StudentCode: code,
-			LabID:       "gradient_descent",
+			TaskID:      "gradient_descent",
 			Status:      "passed",
 			Attempts:    3,
 			PassedTests: 5,

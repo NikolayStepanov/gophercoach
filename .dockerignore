@@ -4,6 +4,7 @@
 data/
 results/
 bin/
+tasks-data/
 *.exe
 *.test
 *.out

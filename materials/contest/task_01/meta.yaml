@@ -1,0 +1,12 @@
+id: task_01
+number: 1
+round: main
+title: "Разность чисел"
+source: "Route 256 (зима 2024), основной раунд; условие: techpoint.ozon.ru, зеркало — github.com/ivangurin/ozon-route-256-contest-go (task1)"
+statement: task.md
+io_format: stdin/stdout
+test_count: 25
+tests_path: "вне репозитория: C:/Teaching/AI/files/Contest/1/tests (файлы N — вход, N.a — ожидаемый вывод)"
+solution: solution.go
+solution_origin: "эталон ivangurin (проходит все тесты)"
+checker: exact

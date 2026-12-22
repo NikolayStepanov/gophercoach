@@ -17,7 +17,7 @@ import (
 type Attempt struct {
 	ID           int64                `json:"id"`
 	StudentCode  string               `json:"student_code"`
-	LabID        string               `json:"lab_id"`
+	TaskID       string               `json:"task_id"`
 	Code         string               `json:"code"`
 	Status       runner.Status        `json:"status"`
 	PassedTests  int                  `json:"passed_tests"`
@@ -31,7 +31,7 @@ type Attempt struct {
 type ChatMessage struct {
 	ID          int64     `json:"id"`
 	StudentCode string    `json:"student_code"`
-	LabID       string    `json:"lab_id"`
+	TaskID      string    `json:"task_id"`
 	AttemptID   int64     `json:"attempt_id,omitempty"`
 	Role        string    `json:"role"`
 	AgentRole   string    `json:"agent_role"`
@@ -42,7 +42,7 @@ type ChatMessage struct {
 // DialogState хранит прогресс подсказок и состояние контроля понимания.
 type DialogState struct {
 	StudentCode           string `json:"student_code"`
-	LabID                 string `json:"lab_id"`
+	TaskID                string `json:"task_id"`
 	HintLevel             int    `json:"hint_level"`
 	ConsecutiveFailures   int    `json:"consecutive_failures"`
 	PendingComprehension  bool   `json:"pending_comprehension"`
@@ -54,7 +54,7 @@ type DialogState struct {
 // StudentSummary — сводка прогресса студента по лабораторной работе.
 type StudentSummary struct {
 	StudentCode string    `json:"student_code"`
-	LabID       string    `json:"lab_id"`
+	TaskID      string    `json:"task_id"`
 	Status      string    `json:"status"`
 	Attempts    int       `json:"attempts"`
 	PassedTests int       `json:"passed_tests"`
@@ -181,7 +181,7 @@ func (s *Store) CreateAttempt(ctx context.Context, a *Attempt) (int64, error) {
 	res, err := s.db.ExecContext(ctx, `
 		INSERT INTO attempts (student_code, lab_id, code, status, passed_tests, total_tests, output, lint_warnings)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		a.StudentCode, a.LabID, a.Code, string(a.Status), a.PassedTests, a.TotalTests, a.Output, string(lintJSON))
+		a.StudentCode, a.TaskID, a.Code, string(a.Status), a.PassedTests, a.TotalTests, a.Output, string(lintJSON))
 	if err != nil {
 		return 0, fmt.Errorf("insert attempt: %w", err)
 	}
@@ -193,10 +193,10 @@ func (s *Store) CreateAttempt(ctx context.Context, a *Attempt) (int64, error) {
 }
 
 // LatestAttempt возвращает последнюю попытку студента по лабораторной.
-func (s *Store) LatestAttempt(ctx context.Context, studentCode, labID string) (*Attempt, error) {
+func (s *Store) LatestAttempt(ctx context.Context, studentCode, taskID string) (*Attempt, error) {
 	row := s.db.QueryRowContext(ctx, `
 		SELECT id, student_code, lab_id, code, status, passed_tests, total_tests, output, lint_warnings, created_at
-		FROM attempts WHERE student_code = ? AND lab_id = ? ORDER BY id DESC LIMIT 1`, studentCode, labID)
+		FROM attempts WHERE student_code = ? AND lab_id = ? ORDER BY id DESC LIMIT 1`, studentCode, taskID)
 	a, err := scanAttempt(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
@@ -205,10 +205,10 @@ func (s *Store) LatestAttempt(ctx context.Context, studentCode, labID string) (*
 }
 
 // ListAttempts возвращает все попытки студента в хронологическом порядке.
-func (s *Store) ListAttempts(ctx context.Context, studentCode, labID string) ([]*Attempt, error) {
+func (s *Store) ListAttempts(ctx context.Context, studentCode, taskID string) ([]*Attempt, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, student_code, lab_id, code, status, passed_tests, total_tests, output, lint_warnings, created_at
-		FROM attempts WHERE student_code = ? AND lab_id = ? ORDER BY id ASC`, studentCode, labID)
+		FROM attempts WHERE student_code = ? AND lab_id = ? ORDER BY id ASC`, studentCode, taskID)
 	if err != nil {
 		return nil, fmt.Errorf("list attempts: %w", err)
 	}
@@ -235,7 +235,7 @@ type rowScanner interface {
 func scanAttempt(row rowScanner) (*Attempt, error) {
 	var a Attempt
 	var lintJSON string
-	err := row.Scan(&a.ID, &a.StudentCode, &a.LabID, &a.Code, &a.Status, &a.PassedTests, &a.TotalTests, &a.Output, &lintJSON, &a.CreatedAt)
+	err := row.Scan(&a.ID, &a.StudentCode, &a.TaskID, &a.Code, &a.Status, &a.PassedTests, &a.TotalTests, &a.Output, &lintJSON, &a.CreatedAt)
 	if err != nil {
 		return nil, fmt.Errorf("scan attempt: %w", err)
 	}
@@ -252,7 +252,7 @@ func (s *Store) SaveMessage(ctx context.Context, m *ChatMessage) error {
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO messages (student_code, lab_id, attempt_id, role, agent_role, content)
 		VALUES (?, ?, ?, ?, ?, ?)`,
-		m.StudentCode, m.LabID, m.AttemptID, m.Role, m.AgentRole, m.Content)
+		m.StudentCode, m.TaskID, m.AttemptID, m.Role, m.AgentRole, m.Content)
 	if err != nil {
 		return fmt.Errorf("save message: %w", err)
 	}
@@ -260,7 +260,7 @@ func (s *Store) SaveMessage(ctx context.Context, m *ChatMessage) error {
 }
 
 // ListMessages возвращает последние limit сообщений диалога в хронологическом порядке.
-func (s *Store) ListMessages(ctx context.Context, studentCode, labID string, limit int) ([]*ChatMessage, error) {
+func (s *Store) ListMessages(ctx context.Context, studentCode, taskID string, limit int) ([]*ChatMessage, error) {
 	if limit <= 0 {
 		limit = 50
 	}
@@ -268,7 +268,7 @@ func (s *Store) ListMessages(ctx context.Context, studentCode, labID string, lim
 		SELECT id, student_code, lab_id, attempt_id, role, agent_role, content, created_at
 		FROM (
 			SELECT * FROM messages WHERE student_code = ? AND lab_id = ? ORDER BY id DESC LIMIT ?
-		) ORDER BY id ASC`, studentCode, labID, limit)
+		) ORDER BY id ASC`, studentCode, taskID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list messages: %w", err)
 	}
@@ -277,7 +277,7 @@ func (s *Store) ListMessages(ctx context.Context, studentCode, labID string, lim
 	var out []*ChatMessage
 	for rows.Next() {
 		var m ChatMessage
-		if err := rows.Scan(&m.ID, &m.StudentCode, &m.LabID, &m.AttemptID, &m.Role, &m.AgentRole, &m.Content, &m.CreatedAt); err != nil {
+		if err := rows.Scan(&m.ID, &m.StudentCode, &m.TaskID, &m.AttemptID, &m.Role, &m.AgentRole, &m.Content, &m.CreatedAt); err != nil {
 			return nil, fmt.Errorf("scan message: %w", err)
 		}
 		out = append(out, &m)
@@ -289,18 +289,18 @@ func (s *Store) ListMessages(ctx context.Context, studentCode, labID string, lim
 }
 
 // GetDialogState возвращает состояние диалога или начальное состояние с уровнем подсказки 1.
-func (s *Store) GetDialogState(ctx context.Context, studentCode, labID string) (*DialogState, error) {
+func (s *Store) GetDialogState(ctx context.Context, studentCode, taskID string) (*DialogState, error) {
 	row := s.db.QueryRowContext(ctx, `
 		SELECT student_code, lab_id, hint_level, consecutive_failures, pending_comprehension,
 		       comprehension_question, comprehension_answer, comprehension_feedback
-		FROM dialog_states WHERE student_code = ? AND lab_id = ?`, studentCode, labID)
+		FROM dialog_states WHERE student_code = ? AND lab_id = ?`, studentCode, taskID)
 
 	var st DialogState
 	var pending int
-	err := row.Scan(&st.StudentCode, &st.LabID, &st.HintLevel, &st.ConsecutiveFailures, &pending,
+	err := row.Scan(&st.StudentCode, &st.TaskID, &st.HintLevel, &st.ConsecutiveFailures, &pending,
 		&st.ComprehensionQuestion, &st.ComprehensionAnswer, &st.ComprehensionFeedback)
 	if errors.Is(err, sql.ErrNoRows) {
-		return &DialogState{StudentCode: studentCode, LabID: labID, HintLevel: 1}, nil
+		return &DialogState{StudentCode: studentCode, TaskID: taskID, HintLevel: 1}, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("get dialog state: %w", err)
@@ -331,7 +331,7 @@ func (s *Store) SaveDialogState(ctx context.Context, st *DialogState) error {
 			comprehension_answer = excluded.comprehension_answer,
 			comprehension_feedback = excluded.comprehension_feedback,
 			updated_at = CURRENT_TIMESTAMP`,
-		st.StudentCode, st.LabID, st.HintLevel, st.ConsecutiveFailures, pending,
+		st.StudentCode, st.TaskID, st.HintLevel, st.ConsecutiveFailures, pending,
 		st.ComprehensionQuestion, st.ComprehensionAnswer, st.ComprehensionFeedback)
 	if err != nil {
 		return fmt.Errorf("save dialog state: %w", err)
@@ -340,7 +340,7 @@ func (s *Store) SaveDialogState(ctx context.Context, st *DialogState) error {
 }
 
 // SaveGrade сохраняет оценку и комментарий преподавателя.
-func (s *Store) SaveGrade(ctx context.Context, studentCode, labID, grade, comment string) error {
+func (s *Store) SaveGrade(ctx context.Context, studentCode, taskID, grade, comment string) error {
 	res, err := s.db.ExecContext(ctx, `
 		INSERT INTO dialog_states (student_code, lab_id, grade, teacher_comment, graded_at, updated_at)
 		VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
@@ -349,7 +349,7 @@ func (s *Store) SaveGrade(ctx context.Context, studentCode, labID, grade, commen
 			teacher_comment = excluded.teacher_comment,
 			graded_at = CURRENT_TIMESTAMP,
 			updated_at = CURRENT_TIMESTAMP`,
-		studentCode, labID, grade, comment)
+		studentCode, taskID, grade, comment)
 	if err != nil {
 		return fmt.Errorf("save grade: %w", err)
 	}
@@ -360,7 +360,7 @@ func (s *Store) SaveGrade(ctx context.Context, studentCode, labID, grade, commen
 }
 
 // GetStudentSummary возвращает сводку по одному студенту.
-func (s *Store) GetStudentSummary(ctx context.Context, studentCode, labID string) (*StudentSummary, error) {
+func (s *Store) GetStudentSummary(ctx context.Context, studentCode, taskID string) (*StudentSummary, error) {
 	var sum StudentSummary
 	var lastStatus sql.NullString
 	var lastPassed, lastTotal sql.NullInt64
@@ -376,8 +376,8 @@ func (s *Store) GetStudentSummary(ctx context.Context, studentCode, labID string
 		FROM students s
 		LEFT JOIN dialog_states d ON d.student_code = s.student_code AND d.lab_id = ?
 		WHERE s.student_code = ?`,
-		labID, labID, labID, labID, labID, labID, studentCode).Scan(
-		&sum.StudentCode, &sum.LabID, &sum.Attempts, &lastStatus, &lastPassed, &lastTotal,
+		taskID, taskID, taskID, taskID, taskID, taskID, studentCode).Scan(
+		&sum.StudentCode, &sum.TaskID, &sum.Attempts, &lastStatus, &lastPassed, &lastTotal,
 		&sum.Grade, &sum.Comment, &updatedRaw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
@@ -405,7 +405,7 @@ func parseSQLiteTime(raw string) time.Time {
 }
 
 // ListStudentProgress возвращает сводки по всем зарегистрированным студентам для страницы преподавателя.
-func (s *Store) ListStudentProgress(ctx context.Context, labID string) ([]*StudentSummary, error) {
+func (s *Store) ListStudentProgress(ctx context.Context, taskID string) ([]*StudentSummary, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT s.student_code, ?,
 		       (SELECT COUNT(*) FROM attempts a WHERE a.student_code = s.student_code AND a.lab_id = ?),
@@ -417,7 +417,7 @@ func (s *Store) ListStudentProgress(ctx context.Context, labID string) ([]*Stude
 		FROM students s
 		LEFT JOIN dialog_states d ON d.student_code = s.student_code AND d.lab_id = ?
 		ORDER BY s.student_code ASC`,
-		labID, labID, labID, labID, labID, labID, labID)
+		taskID, taskID, taskID, taskID, taskID, taskID, taskID)
 	if err != nil {
 		return nil, fmt.Errorf("list student progress: %w", err)
 	}
@@ -429,7 +429,7 @@ func (s *Store) ListStudentProgress(ctx context.Context, labID string) ([]*Stude
 		var lastStatus sql.NullString
 		var lastPassed, lastTotal sql.NullInt64
 		var updatedRaw string
-		if err := rows.Scan(&sum.StudentCode, &sum.LabID, &sum.Attempts, &lastStatus, &lastPassed, &lastTotal,
+		if err := rows.Scan(&sum.StudentCode, &sum.TaskID, &sum.Attempts, &lastStatus, &lastPassed, &lastTotal,
 			&sum.Grade, &sum.Comment, &updatedRaw); err != nil {
 			return nil, fmt.Errorf("scan student progress: %w", err)
 		}

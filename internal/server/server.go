@@ -16,6 +16,7 @@ import (
 	"gophercoach/internal/llm"
 	"gophercoach/internal/report"
 	"gophercoach/internal/storage"
+	"gophercoach/internal/tasks"
 	"gophercoach/internal/web"
 )
 
@@ -24,6 +25,7 @@ type Server struct {
 	cfg          *config.Config
 	store        *storage.Store
 	orch         *agent.Orchestrator
+	registry     *tasks.Registry
 	llmFactory   *llm.SessionFactory
 	reports      *report.Generator
 	verifier     CodeVerifier
@@ -36,7 +38,7 @@ type Server struct {
 
 // New создаёт HTTP-сервер приложения и регистрирует маршруты.
 func New(
-	cfg *config.Config, store *storage.Store, orch *agent.Orchestrator,
+	cfg *config.Config, store *storage.Store, orch *agent.Orchestrator, registry *tasks.Registry,
 	llmFactory *llm.SessionFactory, reports *report.Generator, verifier CodeVerifier,
 ) (*Server, error) {
 	tmpl, err := template.ParseFS(web.FS, "templates/*.html")
@@ -50,6 +52,7 @@ func New(
 		cfg:          cfg,
 		store:        store,
 		orch:         orch,
+		registry:     registry,
 		llmFactory:   llmFactory,
 		reports:      reports,
 		verifier:     verifier,
@@ -69,11 +72,11 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /login", s.handleLoginPage)
 	s.mux.Handle("POST /login", s.limit(s.loginLimiter, http.HandlerFunc(s.handleLogin)))
 	s.mux.HandleFunc("POST /logout", s.handleLogout)
-	s.mux.HandleFunc("GET /{$}", s.handleLabPage)
+	s.mux.HandleFunc("GET /{$}", s.handleWorkspacePage)
 
-	s.mux.Handle("GET /api/v1/labs/{id}/state", s.limit(s.apiLimiter, http.HandlerFunc(s.handleState)))
-	s.mux.Handle("POST /api/v1/labs/{id}/submit", s.limit(s.apiLimiter, http.HandlerFunc(s.handleSubmit)))
-	s.mux.Handle("POST /api/v1/labs/{id}/chat", s.limit(s.apiLimiter, http.HandlerFunc(s.handleChat)))
+	s.mux.Handle("GET /api/v1/tasks/{id}/state", s.limit(s.apiLimiter, http.HandlerFunc(s.handleState)))
+	s.mux.Handle("POST /api/v1/tasks/{id}/submit", s.limit(s.apiLimiter, http.HandlerFunc(s.handleSubmit)))
+	s.mux.Handle("POST /api/v1/tasks/{id}/chat", s.limit(s.apiLimiter, http.HandlerFunc(s.handleChat)))
 
 	s.mux.HandleFunc("GET /teacher", s.handleTeacher)
 	s.mux.Handle("POST /teacher/login", s.limit(s.loginLimiter, http.HandlerFunc(s.handleTeacherLogin)))

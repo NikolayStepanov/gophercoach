@@ -1,0 +1,17 @@
+id: reverse_slice
+section: training
+mode: functions
+title: "Обучение. Разворот слайса"
+short_title: "Разворот слайса"
+goal: "Научиться создавать новый слайс на основе исходного и работать с индексами."
+signatures:
+  - "func Reverse(nums []int) []int"
+required_functions:
+  - name: Reverse
+    params: ["[]int"]
+    results: ["[]int"]
+constraints:
+  - "Пакет main, только стандартная библиотека Go."
+  - "Максимальный размер файла решения — 64 КБ."
+  - "Исходный слайс изменять нельзя."
+pass_criteria: "Все автоматические тесты завершаются успешно."

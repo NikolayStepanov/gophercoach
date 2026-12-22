@@ -1,0 +1,13 @@
+id: task_05
+number: 5
+round: main
+title: "Ваня и вирусный файл"
+source: "Route 256 (зима 2024), основной раунд; условие: techpoint.ozon.ru, зеркало — github.com/ivangurin/ozon-route-256-contest-go (task5)"
+statement: task.md
+io_format: stdin/stdout
+test_count: 11
+tests_path: "вне репозитория: C:/Teaching/AI/files/Contest/5/tests (файлы N — вход, N.a — ожидаемый вывод)"
+tests_note: "Contest/5/test3 (тесты 10,11) — подмножество основного набора"
+solution: solution.go
+solution_origin: "пользовательское (проходит все 11 тестов)"
+checker: exact

@@ -31,3 +31,12 @@ coverage.html
 .vscode/
 .DS_Store
 Thumbs.db
+
+# Материалы преподавателя с эталонными решениями (в git не коммитятся)
+materials/contest/**/solution.go
+materials/contest/**/variants/
+materials/contest/_reference/
+materials/training/**/reference.go
+
+# Локальный серверный каталог заданий (TASKS_DIR)
+tasks-data/

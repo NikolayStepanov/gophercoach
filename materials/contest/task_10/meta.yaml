@@ -1,0 +1,13 @@
+id: task_10
+number: 10
+round: training
+title: "Дерево комментариев"
+source: "Route 256 (зима 2024), тренировочный раунд; условие: techpoint.ozon.ru, зеркало — github.com/ivangurin/ozon-route-256-contest-go (training_task10)"
+statement: task.md
+io_format: stdin/stdout
+test_count: 0
+tests_path: null
+tests_note: "авторские тесты не опубликованы (в репозитории-зеркале main_test.go читает локальную папку tests, которой нет); есть примеры в условии"
+solution: solution.go
+solution_origin: "эталон ivangurin; исходное пользовательское решение отсутствовало (заглушка); локальных тестов нет — проверена только сборка"
+checker: exact

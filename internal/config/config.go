@@ -29,6 +29,7 @@ type Config struct {
 	DBPath       string
 	MaxBotDBPath string
 	ResultsDir   string
+	TasksDir     string
 
 	MaxBotMode          string
 	MaxBotToken         string
@@ -71,6 +72,7 @@ func Load() (*Config, error) {
 		DBPath:              getEnv("DB_PATH", "data/gophercoach.db"),
 		MaxBotDBPath:        getEnv("MAXBOT_DB_PATH", "data/maxbot.db"),
 		ResultsDir:          getEnv("RESULTS_DIR", "results"),
+		TasksDir:            getEnv("TASKS_DIR", "testdata/tasks"),
 		MaxBotMode:          getEnv("MAXBOT_MODE", "dev"),
 		MaxBotToken:         os.Getenv("MAX_BOT_TOKEN"),
 		MaxBotInternalAddr:  getEnv("MAXBOT_INTERNAL_ADDR", "127.0.0.1:8081"),

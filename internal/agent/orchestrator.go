@@ -7,11 +7,11 @@ import (
 	"log/slog"
 	"strings"
 
-	"gophercoach/internal/labs"
 	"gophercoach/internal/llm"
 	"gophercoach/internal/privacy"
 	"gophercoach/internal/runner"
 	"gophercoach/internal/storage"
+	"gophercoach/internal/tasks"
 )
 
 // MaxChatMessageLen ограничивает длину одного сообщения студента в чате.
@@ -21,8 +21,9 @@ const MaxChatMessageLen = 8000
 type Orchestrator struct {
 	store          *storage.Store
 	runner         runner.Runner
+	registry       *tasks.Registry
 	guard          *Guardrail
-	onReportUpdate func(ctx context.Context, studentCode, labID string)
+	onReportUpdate func(ctx context.Context, studentCode, taskID string)
 }
 
 // ChatResponse — ответ оркестратора на сообщение в чате.
@@ -42,17 +43,21 @@ type SubmitResponse struct {
 }
 
 // NewOrchestrator собирает оркестратор с общим фильтром утечек и колбэком обновления отчёта.
-func NewOrchestrator(store *storage.Store, r runner.Runner, onReportUpdate func(ctx context.Context, studentCode, labID string)) *Orchestrator {
+func NewOrchestrator(
+	store *storage.Store, r runner.Runner, registry *tasks.Registry,
+	onReportUpdate func(ctx context.Context, studentCode, taskID string),
+) *Orchestrator {
 	return &Orchestrator{
 		store:          store,
 		runner:         r,
-		guard:          NewGuardrail(),
+		registry:       registry,
+		guard:          NewGuardrail(registry),
 		onReportUpdate: onReportUpdate,
 	}
 }
 
 // HandleChat обрабатывает сообщение студента через LLM-клиент его сессии.
-func (o *Orchestrator) HandleChat(ctx context.Context, client llm.Client, studentCode, labID, text string) (*ChatResponse, error) {
+func (o *Orchestrator) HandleChat(ctx context.Context, client llm.Client, studentCode, taskID, text string) (*ChatResponse, error) {
 	if client == nil {
 		return nil, errors.New("LLM client is required")
 	}
@@ -63,16 +68,16 @@ func (o *Orchestrator) HandleChat(ctx context.Context, client llm.Client, studen
 	if len(text) > MaxChatMessageLen {
 		return nil, fmt.Errorf("сообщение слишком длинное (максимум %d символов)", MaxChatMessageLen)
 	}
-	lab, err := labs.Get(labID)
+	task, err := o.registry.Get(taskID)
 	if err != nil {
-		return nil, fmt.Errorf("get lab: %w", err)
+		return nil, fmt.Errorf("get task: %w", err)
 	}
 	if err = o.store.EnsureStudent(ctx, studentCode); err != nil {
 		return nil, fmt.Errorf("ensure student: %w", err)
 	}
 	if err = o.store.SaveMessage(ctx, &storage.ChatMessage{
 		StudentCode: studentCode,
-		LabID:       labID,
+		TaskID:      taskID,
 		Role:        "user",
 		AgentRole:   "user",
 		Content:     text,
@@ -80,32 +85,32 @@ func (o *Orchestrator) HandleChat(ctx context.Context, client llm.Client, studen
 		return nil, fmt.Errorf("save user message: %w", err)
 	}
 
-	state, err := o.store.GetDialogState(ctx, studentCode, labID)
+	state, err := o.store.GetDialogState(ctx, studentCode, taskID)
 	if err != nil {
 		return nil, fmt.Errorf("get dialog state: %w", err)
 	}
 
 	if state.PendingComprehension {
-		return o.handleComprehensionAnswer(ctx, client, studentCode, labID, lab, state, text)
+		return o.handleComprehensionAnswer(ctx, client, studentCode, taskID, task, state, text)
 	}
 
-	reply, agentRole, err := o.routeChat(ctx, client, studentCode, labID, lab, state, text)
+	reply, agentRole, err := o.routeChat(ctx, client, studentCode, taskID, task, state, text)
 	if err != nil {
 		return nil, err
 	}
 
-	if err := o.saveAssistant(ctx, studentCode, labID, 0, agentRole, reply); err != nil {
+	if err := o.saveAssistant(ctx, studentCode, taskID, 0, agentRole, reply); err != nil {
 		return nil, err
 	}
-	o.notifyReport(ctx, studentCode, labID)
+	o.notifyReport(ctx, studentCode, taskID)
 	return &ChatResponse{Reply: reply, AgentRole: agentRole, State: state}, nil
 }
 
 func (o *Orchestrator) handleComprehensionAnswer(
-	ctx context.Context, client llm.Client, studentCode, labID string, lab *labs.Lab, state *storage.DialogState, text string,
+	ctx context.Context, client llm.Client, studentCode, taskID string, task *tasks.Task, state *storage.DialogState, text string,
 ) (*ChatResponse, error) {
 	comp := NewComprehensionAgent(client, o.guard)
-	reply, err := comp.EvaluateAnswer(ctx, lab, state.ComprehensionQuestion, text)
+	reply, err := comp.EvaluateAnswer(ctx, task, state.ComprehensionQuestion, text)
 	if err != nil {
 		return nil, fmt.Errorf("evaluate comprehension: %w", err)
 	}
@@ -115,36 +120,36 @@ func (o *Orchestrator) handleComprehensionAnswer(
 	if err := o.store.SaveDialogState(ctx, state); err != nil {
 		return nil, fmt.Errorf("save dialog state: %w", err)
 	}
-	if err := o.saveAssistant(ctx, studentCode, labID, 0, "comprehension", reply); err != nil {
+	if err := o.saveAssistant(ctx, studentCode, taskID, 0, "comprehension", reply); err != nil {
 		return nil, err
 	}
-	o.notifyReport(ctx, studentCode, labID)
+	o.notifyReport(ctx, studentCode, taskID)
 	return &ChatResponse{Reply: reply, AgentRole: "comprehension", State: state}, nil
 }
 
 func (o *Orchestrator) routeChat(
-	ctx context.Context, client llm.Client, studentCode, labID string, lab *labs.Lab, state *storage.DialogState, text string,
+	ctx context.Context, client llm.Client, studentCode, taskID string, task *tasks.Task, state *storage.DialogState, text string,
 ) (reply, agentRole string, err error) {
 	tutor := NewTutorAgent(client, o.guard)
 	switch o.classify(ctx, client, text) {
 	case "code_request":
-		reply, err = tutor.Answer(ctx, lab, nil, "Студент просит дать готовый код решения («"+text+"»). Вежливо откажись выдавать код и задай один наводящий вопрос по сути задания.")
+		reply, err = tutor.Answer(ctx, task, nil, "Студент просит дать готовый код решения («"+text+"»). Вежливо откажись выдавать код и задай один наводящий вопрос по сути задания.")
 		if err != nil {
 			return "", "", fmt.Errorf("tutor refuse code: %w", err)
 		}
 		return reply, "tutor", nil
 	case "hint":
-		return o.routeHint(ctx, client, studentCode, labID, lab, state)
+		return o.routeHint(ctx, client, studentCode, taskID, task, state)
 	default:
 		var history []*storage.ChatMessage
-		history, err = o.store.ListMessages(ctx, studentCode, labID, 11)
+		history, err = o.store.ListMessages(ctx, studentCode, taskID, 11)
 		if err != nil {
 			return "", "", fmt.Errorf("list messages: %w", err)
 		}
 		if len(history) > 0 && history[len(history)-1].Role == "user" {
 			history = history[:len(history)-1]
 		}
-		reply, err = tutor.Answer(ctx, lab, history, text)
+		reply, err = tutor.Answer(ctx, task, history, text)
 		if err != nil {
 			return "", "", fmt.Errorf("tutor answer: %w", err)
 		}
@@ -153,12 +158,12 @@ func (o *Orchestrator) routeChat(
 }
 
 func (o *Orchestrator) routeHint(
-	ctx context.Context, client llm.Client, studentCode, labID string, lab *labs.Lab, state *storage.DialogState,
+	ctx context.Context, client llm.Client, studentCode, taskID string, task *tasks.Task, state *storage.DialogState,
 ) (reply, agentRole string, err error) {
 	var attempt *storage.Attempt
-	attempt, err = o.store.LatestAttempt(ctx, studentCode, labID)
+	attempt, err = o.store.LatestAttempt(ctx, studentCode, taskID)
 	if errors.Is(err, storage.ErrNotFound) {
-		return "Ты пока не отправлял решение на проверку. Вставь свой Go-код в редактор и нажми «Проверить» — после проверки я смогу дать предметную подсказку по результатам тестов.", "orchestrator", nil
+		return "Ты пока не отправлял решение на проверку. Вставь свой код в редактор и нажми «Проверить» — после проверки я смогу дать предметную подсказку по результатам тестов.", "orchestrator", nil
 	}
 	if err != nil {
 		return "", "", fmt.Errorf("latest attempt: %w", err)
@@ -167,7 +172,7 @@ func (o *Orchestrator) routeHint(
 		state.HintLevel++
 	}
 	hint := NewHintAgent(client, o.guard)
-	reply, err = hint.Hint(ctx, lab, attempt.Code, attemptToResult(attempt), state.HintLevel)
+	reply, err = hint.Hint(ctx, task, attempt.Code, attemptToResult(attempt), state.HintLevel)
 	if err != nil {
 		return "", "", fmt.Errorf("hint: %w", err)
 	}
@@ -178,26 +183,29 @@ func (o *Orchestrator) routeHint(
 }
 
 // HandleSubmit проверяет код через runner, сохраняет попытку и возвращает подсказку или контрольный вопрос.
-func (o *Orchestrator) HandleSubmit(ctx context.Context, client llm.Client, studentCode, labID, code string) (*SubmitResponse, error) {
+func (o *Orchestrator) HandleSubmit(ctx context.Context, client llm.Client, studentCode, taskID, code string) (*SubmitResponse, error) {
 	if strings.TrimSpace(code) == "" {
 		return nil, errors.New("код решения не должен быть пустым")
 	}
-	lab, err := labs.Get(labID)
+	task, err := o.registry.Get(taskID)
 	if err != nil {
-		return nil, fmt.Errorf("get lab: %w", err)
+		return nil, fmt.Errorf("get task: %w", err)
+	}
+	if !task.Ready() {
+		return nil, errors.New("тесты задания не настроены — сообщите преподавателю")
 	}
 	if err = o.store.EnsureStudent(ctx, studentCode); err != nil {
 		return nil, fmt.Errorf("ensure student: %w", err)
 	}
 
-	res, err := o.runner.Check(ctx, lab, code)
+	res, err := o.runner.Check(ctx, task, code)
 	if err != nil {
 		return nil, fmt.Errorf("run check: %w", err)
 	}
 
 	attemptID, err := o.store.CreateAttempt(ctx, &storage.Attempt{
 		StudentCode:  studentCode,
-		LabID:        labID,
+		TaskID:       taskID,
 		Code:         code,
 		Status:       res.Status,
 		PassedTests:  res.Passed,
@@ -209,7 +217,7 @@ func (o *Orchestrator) HandleSubmit(ctx context.Context, client llm.Client, stud
 		return nil, fmt.Errorf("create attempt: %w", err)
 	}
 
-	state, err := o.store.GetDialogState(ctx, studentCode, labID)
+	state, err := o.store.GetDialogState(ctx, studentCode, taskID)
 	if err != nil {
 		return nil, fmt.Errorf("get dialog state: %w", err)
 	}
@@ -219,12 +227,12 @@ func (o *Orchestrator) HandleSubmit(ctx context.Context, client llm.Client, stud
 	if client == nil {
 		err = errors.New("LLM client is required")
 	} else if res.Status == runner.StatusPassed {
-		reply, agentRole, err = o.buildPassedReply(ctx, client, lab, code, res, state)
+		reply, agentRole, err = o.buildPassedReply(ctx, client, task, code, res, state)
 	} else {
-		reply, agentRole, err = o.buildFailedReply(ctx, client, lab, code, res, state)
+		reply, agentRole, err = o.buildFailedReply(ctx, client, task, code, res, state)
 	}
 	if err != nil {
-		slog.Warn("llm feedback failed after code check", "lab_id", labID, "status", res.Status, "error", err)
+		slog.Warn("llm feedback failed after code check", "task_id", taskID, "status", res.Status, "error", err)
 		agentRole = "orchestrator"
 		reply = fmt.Sprintf(
 			"Проверка кода завершена: статус **%s**, пройдено %d из %d тестов. Результат сохранён в истории.\n\nНе удалось получить ответ ИИ-агента: сервис модели недоступен или отклонил API-ключ. Попробуйте написать в чат позже или войти заново с другим ключом.",
@@ -235,10 +243,10 @@ func (o *Orchestrator) HandleSubmit(ctx context.Context, client llm.Client, stud
 	if err := o.store.SaveDialogState(ctx, state); err != nil {
 		return nil, fmt.Errorf("save dialog state: %w", err)
 	}
-	if err := o.saveAssistant(ctx, studentCode, labID, attemptID, agentRole, reply); err != nil {
+	if err := o.saveAssistant(ctx, studentCode, taskID, attemptID, agentRole, reply); err != nil {
 		return nil, err
 	}
-	o.notifyReport(ctx, studentCode, labID)
+	o.notifyReport(ctx, studentCode, taskID)
 
 	return &SubmitResponse{
 		AttemptID: attemptID,
@@ -250,13 +258,13 @@ func (o *Orchestrator) HandleSubmit(ctx context.Context, client llm.Client, stud
 }
 
 func (o *Orchestrator) buildPassedReply(
-	ctx context.Context, client llm.Client, lab *labs.Lab, code string, res *runner.TestResult, state *storage.DialogState,
+	ctx context.Context, client llm.Client, task *tasks.Task, code string, res *runner.TestResult, state *storage.DialogState,
 ) (reply, agentRole string, err error) {
 	state.ConsecutiveFailures = 0
 	state.HintLevel = 1
 	comp := NewComprehensionAgent(client, o.guard)
 	var question string
-	question, err = comp.AskQuestion(ctx, lab, code)
+	question, err = comp.AskQuestion(ctx, task, code)
 	if err != nil {
 		return "", "", fmt.Errorf("ask comprehension: %w", err)
 	}
@@ -270,14 +278,14 @@ func (o *Orchestrator) buildPassedReply(
 }
 
 func (o *Orchestrator) buildFailedReply(
-	ctx context.Context, client llm.Client, lab *labs.Lab, code string, res *runner.TestResult, state *storage.DialogState,
+	ctx context.Context, client llm.Client, task *tasks.Task, code string, res *runner.TestResult, state *storage.DialogState,
 ) (reply, agentRole string, err error) {
 	state.ConsecutiveFailures++
 	if state.ConsecutiveFailures > 1 && state.HintLevel < 3 {
 		state.HintLevel++
 	}
 	hint := NewHintAgent(client, o.guard)
-	reply, err = hint.Hint(ctx, lab, code, res, state.HintLevel)
+	reply, err = hint.Hint(ctx, task, code, res, state.HintLevel)
 	if err != nil {
 		return "", "", fmt.Errorf("hint: %w", err)
 	}
@@ -307,10 +315,10 @@ func (o *Orchestrator) classify(ctx context.Context, client llm.Client, text str
 	}
 }
 
-func (o *Orchestrator) saveAssistant(ctx context.Context, studentCode, labID string, attemptID int64, role, content string) error {
+func (o *Orchestrator) saveAssistant(ctx context.Context, studentCode, taskID string, attemptID int64, role, content string) error {
 	if err := o.store.SaveMessage(ctx, &storage.ChatMessage{
 		StudentCode: studentCode,
-		LabID:       labID,
+		TaskID:      taskID,
 		AttemptID:   attemptID,
 		Role:        "assistant",
 		AgentRole:   role,
@@ -321,9 +329,9 @@ func (o *Orchestrator) saveAssistant(ctx context.Context, studentCode, labID str
 	return nil
 }
 
-func (o *Orchestrator) notifyReport(ctx context.Context, studentCode, labID string) {
+func (o *Orchestrator) notifyReport(ctx context.Context, studentCode, taskID string) {
 	if o.onReportUpdate != nil {
-		o.onReportUpdate(ctx, studentCode, labID)
+		o.onReportUpdate(ctx, studentCode, taskID)
 	}
 }
 

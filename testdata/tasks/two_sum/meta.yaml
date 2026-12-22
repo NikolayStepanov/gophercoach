@@ -1,0 +1,12 @@
+id: two_sum
+section: contest
+mode: stdio
+compare: exact
+title: "Демо. Две суммы"
+short_title: "Две суммы (демо)"
+goal: "Проверить ввод-вывод: определить, есть ли в массиве два числа, дающие в сумме target."
+time_limit_ms: 1000
+constraints:
+  - "Пакет main, только стандартная библиотека Go."
+  - "Чтение из stdin, ответ в stdout (см. формат)."
+pass_criteria: "Все тесты пройдены: корректный ответ YES/NO для каждого набора данных."

@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"gophercoach/internal/labs"
+	"gophercoach/internal/tasks"
 )
 
 // Status — итоговый статус автоматической проверки решения.
@@ -56,7 +56,7 @@ type Options struct {
 
 // Runner проверяет решение студента и возвращает структурированный результат.
 type Runner interface {
-	Check(ctx context.Context, lab *labs.Lab, code string) (*TestResult, error)
+	Check(ctx context.Context, task *tasks.Task, code string) (*TestResult, error)
 }
 
 // New создаёт локальный или контейнерный раннер по значению mode.
