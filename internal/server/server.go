@@ -70,6 +70,7 @@ func (s *Server) routes() {
 	s.mux.Handle("GET /static/", http.FileServer(http.FS(web.FS)))
 	s.mux.HandleFunc("GET /healthz", s.handleHealth)
 	s.mux.HandleFunc("GET /login", s.handleLoginPage)
+	s.mux.HandleFunc("GET /help", s.handleHelp)
 	s.mux.Handle("POST /login", s.limit(s.loginLimiter, http.HandlerFunc(s.handleLogin)))
 	s.mux.HandleFunc("POST /logout", s.handleLogout)
 	s.mux.HandleFunc("GET /{$}", s.handleWorkspacePage)

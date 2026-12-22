@@ -104,6 +104,11 @@ spec = {
             "out": os.path.join(out_dir, "login.png"),
         },
         {
+            "name": "help",
+            "url": f"{base_url}/help",
+            "out": os.path.join(out_dir, "help.png"),
+        },
+        {
             "name": "student-chat",
             "url": f"{base_url}/",
             "auth": {"role": "student", "code": student_code},

@@ -311,6 +311,26 @@ func TestTeacherGradingAndInternalSummary(t *testing.T) {
 	}
 }
 
+func TestHelpPage(t *testing.T) {
+	env := setupE2E(t)
+
+	resp, err := env.client.Get(env.appURL + "/help")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("help page got %d", resp.StatusCode)
+	}
+	page := string(body)
+	for _, want := range []string{"О сервисе", "Как работать с платформой", "Панель преподавателя", "Лицензия", "MIT"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("expected %q in help page", want)
+		}
+	}
+}
+
 func TestLabPageAndChatRendering(t *testing.T) {
 	env := setupE2E(t)
 

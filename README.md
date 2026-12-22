@@ -1,6 +1,7 @@
 # GopherCoach
 
 [![CI/CD](https://github.com/NikolayStepanov/gophercoach/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/NikolayStepanov/gophercoach/actions/workflows/ci-cd.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
 Учебный мультиагентный ИИ-помощник для практических занятий по алгоритмам ИИ на Go.
 Веб-интерфейс студента разделён на три секции: **Лабораторные** (лабораторная
@@ -23,6 +24,7 @@
 - [Добавление новой лабораторной работы](#добавление-новой-лабораторной-работы)
 - [Проверка качества кода](#проверка-качества-кода)
 - [Структура проекта](#структура-проекта)
+- [Лицензия](#лицензия)
 
 ## Возможности
 
@@ -402,3 +404,7 @@ samples/             образец итогового отчёта
 scripts/             check.sh, env.sh, изолированный стенд (dev-up/dev-down/dev_bot.py), smoke.sh и скриншоты (screenshot.sh, cdp_screenshot.py)
 testdata/            фикстуры: решения для тестов раннера и демо-задания (tasks/<task_id>/)
 ```
+
+## Лицензия
+
+Проект распространяется под лицензией [MIT](LICENSE). © 2026 Nikolay Stepanov.

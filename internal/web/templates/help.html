@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Справка — GopherCoach</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="help-page">
+  <header class="topbar">
+    <div class="brand">GopherCoach <span class="lab-title">/ Справка</span></div>
+    <div class="user-box">
+      <a class="help-btn active" href="/help" title="Справка" aria-current="page">?</a>
+      <a class="btn btn-link" href="/login">К входу</a>
+    </div>
+  </header>
+
+  <main class="help-layout">
+    <nav class="help-toc" aria-label="Содержание справки">
+      <h2>Содержание</h2>
+      <ul>
+        <li><a href="#about">О сервисе</a></li>
+        <li><a href="#student">Как работать с платформой</a></li>
+        <li><a href="#teacher">Панель преподавателя</a></li>
+        <li><a href="#license">Лицензия</a></li>
+      </ul>
+    </nav>
+
+    <article class="help-article">
+      <section class="help-section" id="about">
+        <h2>О сервисе</h2>
+        <p>GopherCoach — учебный мультиагентный ИИ-помощник для практических занятий по алгоритмам ИИ на языке Go.
+          Студент пишет код прямо в браузере и отправляет его на автоматическую проверку, а команда ИИ-агентов
+          объясняет теорию, даёт поэтапные подсказки и проверяет понимание алгоритма.</p>
+        <p>Технический результат определяют только автоматические тесты и линтер — мнение ИИ на зачёт не влияет.
+          Агенты не выдают готовую реализацию: они подсказывают направление и задают наводящие вопросы.</p>
+        <p>Приватность: ваш API-ключ провайдера хранится только в зашифрованной cookie сессии и не записывается
+          в базу данных, логи и отчёты. Перед отправкой текста в LLM из него удаляются персональные данные.</p>
+      </section>
+
+      <section class="help-section" id="student">
+        <h2>Как работать с платформой</h2>
+        <ol>
+          <li>Получите идентификатор студента вида <code>SL-XXXXXX</code>: откройте чат с ботом MAX и отправьте
+            команду <code>/start</code>.</li>
+          <li>На странице входа введите идентификатор, выберите провайдера ИИ и вставьте ваш API-ключ:
+            для GigaChat — Basic-ключ из Sber Studio; для Cloud.ru — ключ Foundation Models;
+            для Yandex AI Studio — Api-Key; для OpenAI-совместимых сервисов — их обычный ключ.
+            В демонстрационном режиме ключ не требуется.</li>
+          <li>В шапке страницы выберите раздел — «Лабораторные», «Обучение» или «Контест» — и задачу.</li>
+          <li>Во вкладке «Задание» читайте условие (формулы отображаются через KaTeX). История отправок
+            и результаты тестов — во вкладке «Мои посылки».</li>
+          <li>Во вкладке «Решение» напишите код в редакторе (или загрузите <code>.go</code>-файл) и нажмите
+            «Отправить на проверку». Итог определяется тестами: <code>passed</code>, <code>failed</code>,
+            <code>compile_error</code>, <code>timeout</code> или <code>rejected</code>. Замечания линтера носят
+            рекомендательный характер и не влияют на зачёт.</li>
+          <li>Во вкладке «Диалог с ИИ-агентом» задавайте вопросы по теории и просите подсказки: агенты объясняют
+            алгоритмы и направляют, но не присылают готовый код.</li>
+        </ol>
+        <p>Кнопка «?» в шапке страницы открывает эту справку в любой момент.</p>
+      </section>
+
+      <section class="help-section" id="teacher">
+        <h2>Панель преподавателя</h2>
+        <p>Панель доступна по адресу <code>/teacher</code> по токену преподавателя. В ней можно:</p>
+        <ul>
+          <li>переключать задачи и смотреть прогресс всех студентов по каждой из них;</li>
+          <li>просматривать код каждой посылки и замечания линтера;</li>
+          <li>выставлять оценку и комментарий — Markdown-отчёт студента обновляется автоматически.</li>
+        </ul>
+        <p>В боте MAX преподавателю дополнительно доступны команды:</p>
+        <ul>
+          <li><code>/who SL-XXXXXX</code> — ФИО и логин MAX студента по идентификатору;</li>
+          <li><code>/report SL-XXXXXX</code> — краткий отчёт о прогрессе студента по лабораторной.</li>
+        </ul>
+      </section>
+
+      <section class="help-section" id="license">
+        <h2>Лицензия</h2>
+        <p>Платформа GopherCoach распространяется под лицензией <strong>MIT</strong>. © 2026 Nikolay Stepanov.</p>
+        <p>Полный текст лицензии — в репозитории проекта:
+          <a href="https://github.com/NikolayStepanov/gophercoach/blob/main/LICENSE">github.com/NikolayStepanov/gophercoach/LICENSE</a>.</p>
+      </section>
+    </article>
+  </main>
+</body>
+</html>

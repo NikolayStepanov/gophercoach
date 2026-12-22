@@ -10,7 +10,10 @@
 <body>
   <header class="topbar">
     <div class="brand">GopherCoach <span class="lab-title">/ Панель преподавателя</span></div>
-    <a class="btn btn-link" href="/">К работе студента</a>
+    <div class="user-box">
+      <a class="btn btn-link" href="/">К работе студента</a>
+      <a class="help-btn" href="/help" title="Справка">?</a>
+    </div>
   </header>
 
   {{if not .Authenticated}}

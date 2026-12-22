@@ -57,6 +57,12 @@ func (s *Server) handleLoginPage(w http.ResponseWriter, r *http.Request) {
 	s.renderLogin(w, http.StatusOK, "", "", "")
 }
 
+// handleHelp отдаёт публичную страницу справки; авторизация не требуется,
+// чтобы на неё можно было ссылаться со страницы входа.
+func (s *Server) handleHelp(w http.ResponseWriter, _ *http.Request) {
+	_ = s.tmpl.ExecuteTemplate(w, "help.html", nil)
+}
+
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	code := strings.ToUpper(strings.TrimSpace(r.FormValue("student_code")))
 	provider := llm.NormalizeProvider(r.FormValue("provider"))
