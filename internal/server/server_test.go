@@ -405,6 +405,63 @@ func assertNoSecretsOnDisk(t *testing.T, env *e2eEnv, secrets ...string) {
 	}
 }
 
+func TestProviderModelsEndpoint(t *testing.T) {
+	upstream, _, _ := newFakeOpenAIServer(t, "sk-good-key")
+	env := setupE2EWithConfig(t, &config.Config{
+		SessionSecret:    "test-session-secret",
+		TeacherToken:     "test-teacher-token",
+		InternalAPIToken: "internal-secret",
+		LLMProvider:      "openai",
+		OpenAIBaseURL:    upstream.URL,
+		OpenAIModel:      "test-model",
+	})
+
+	post := func(t *testing.T, body string) *http.Response {
+		t.Helper()
+		resp, err := http.Post(env.appURL+"/api/v1/providers/models", "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+
+	t.Run("catalog with default prepended", func(t *testing.T) {
+		resp := post(t, `{"provider":"openai","api_key":"sk-good-key"}`)
+		defer func() { _ = resp.Body.Close() }()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("got %d", resp.StatusCode)
+		}
+		var out struct {
+			Models []struct {
+				ID    string `json:"id"`
+				Label string `json:"label"`
+			} `json:"models"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+			t.Fatal(err)
+		}
+		if len(out.Models) == 0 || out.Models[0].ID != "test-model" {
+			t.Fatalf("default model must be first: %+v", out.Models)
+		}
+	})
+
+	t.Run("rejected key", func(t *testing.T) {
+		resp := post(t, `{"provider":"openai","api_key":"sk-bad-key"}`)
+		defer func() { _ = resp.Body.Close() }()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("got %d, want 401", resp.StatusCode)
+		}
+	})
+
+	t.Run("invalid provider", func(t *testing.T) {
+		resp := post(t, `{"provider":"nope","api_key":"sk-good-key"}`)
+		defer func() { _ = resp.Body.Close() }()
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("got %d, want 400", resp.StatusCode)
+		}
+	})
+}
+
 func TestStudentAPIKeySessions(t *testing.T) {
 	const (
 		key1 = "sk-student-one-secret-key-1111111111"

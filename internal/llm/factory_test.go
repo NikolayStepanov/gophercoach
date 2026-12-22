@@ -163,6 +163,74 @@ func TestSessionFactoryValidateOpenAI(t *testing.T) {
 	}
 }
 
+func TestSessionFactoryModelsCatalog(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/models" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Header.Get("Authorization") != "Api-Key yandex-secret" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": []map[string]string{
+				{"id": "gpt://folder-a/yandexgpt/latest"},
+				{"id": "gpt://folder-a/yandexgpt-5.1/latest"},
+				{"id": "emb://folder-a/text-search-query/latest"},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	f := NewSessionFactory(&config.Config{
+		LLMProvider:   "gigachat",
+		YandexBaseURL: srv.URL,
+		YandexModel:   "yandexgpt/latest",
+	})
+	models, err := f.Models(context.Background(), Credentials{Provider: "yandex", APIKey: "yandex-secret"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(models) != 2 {
+		t.Fatalf("emb:// models must be filtered, got %d entries", len(models))
+	}
+	if models[0].ID != "gpt://folder-a/yandexgpt/latest" || models[0].Label != "yandexgpt" {
+		t.Fatalf("unexpected first model: %+v", models[0])
+	}
+	if models[1].Label != "yandexgpt-5.1" {
+		t.Fatalf("unexpected label: %+v", models[1])
+	}
+
+	if _, err := f.Models(context.Background(), Credentials{Provider: "yandex", APIKey: "wrong"}); !errors.Is(err, ErrInvalidAPIKey) {
+		t.Fatalf("expected ErrInvalidAPIKey for rejected key, got %v", err)
+	}
+}
+
+func TestSessionFactorySeparatesClientsByModel(t *testing.T) {
+	f := NewSessionFactory(&config.Config{LLMProvider: "gigachat"})
+	creds := Credentials{Provider: "yandex", APIKey: "same-key"}
+	c1, err := f.Client(creds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	creds.Model = "gpt://folder-a/yandexgpt-5.1/latest"
+	c2, err := f.Client(creds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c1 == c2 {
+		t.Fatal("different models must not share a client")
+	}
+	oai, ok := c2.(*OpenAIClient)
+	if !ok {
+		t.Fatalf("expected *OpenAIClient, got %T", c2)
+	}
+	if oai.model != "gpt://folder-a/yandexgpt-5.1/latest" {
+		t.Fatalf("model not passed to client: %q", oai.model)
+	}
+}
+
 func TestSessionFactoryValidateYandexSendsApiKeyHeader(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/models" {

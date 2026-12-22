@@ -27,6 +27,7 @@ const (
 type llmCookiePayload struct {
 	Provider string `json:"provider"`
 	APIKey   string `json:"key"`
+	Model    string `json:"model,omitempty"`
 	Exp      int64  `json:"exp"`
 }
 
@@ -98,12 +99,12 @@ func newLLMCookieGCM(secret string) (cipher.AEAD, error) {
 	return gcm, nil
 }
 
-func sealLLMCredentials(secret, provider, apiKey string, exp time.Time) (string, error) {
+func sealLLMCredentials(secret, provider, apiKey, model string, exp time.Time) (string, error) {
 	gcm, err := newLLMCookieGCM(secret)
 	if err != nil {
 		return "", err
 	}
-	plaintext, err := json.Marshal(llmCookiePayload{Provider: provider, APIKey: apiKey, Exp: exp.Unix()})
+	plaintext, err := json.Marshal(llmCookiePayload{Provider: provider, APIKey: apiKey, Model: model, Exp: exp.Unix()})
 	if err != nil {
 		return "", fmt.Errorf("marshal llm cookie payload: %w", err)
 	}
@@ -114,29 +115,29 @@ func sealLLMCredentials(secret, provider, apiKey string, exp time.Time) (string,
 	return base64.RawURLEncoding.EncodeToString(gcm.Seal(nonce, nonce, plaintext, nil)), nil
 }
 
-func openLLMCredentials(secret, token string) (provider, apiKey string, err error) {
+func openLLMCredentials(secret, token string) (provider, apiKey, model string, err error) {
 	raw, err := base64.RawURLEncoding.DecodeString(token)
 	if err != nil {
-		return "", "", errors.New("invalid llm cookie encoding")
+		return "", "", "", errors.New("invalid llm cookie encoding")
 	}
 	gcm, err := newLLMCookieGCM(secret)
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	if len(raw) < gcm.NonceSize()+gcm.Overhead() {
-		return "", "", errors.New("llm cookie too short")
+		return "", "", "", errors.New("llm cookie too short")
 	}
 	nonce, ciphertext := raw[:gcm.NonceSize()], raw[gcm.NonceSize():]
 	plaintext, err := gcm.Open(nil, nonce, ciphertext, nil)
 	if err != nil {
-		return "", "", errors.New("llm cookie authentication failed")
+		return "", "", "", errors.New("llm cookie authentication failed")
 	}
 	var payload llmCookiePayload
 	if err := json.Unmarshal(plaintext, &payload); err != nil {
-		return "", "", errors.New("invalid llm cookie payload")
+		return "", "", "", errors.New("invalid llm cookie payload")
 	}
 	if payload.Exp == 0 || time.Now().Unix() > payload.Exp {
-		return "", "", errors.New("llm cookie expired")
+		return "", "", "", errors.New("llm cookie expired")
 	}
-	return payload.Provider, payload.APIKey, nil
+	return payload.Provider, payload.APIKey, payload.Model, nil
 }

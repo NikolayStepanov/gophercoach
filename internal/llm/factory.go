@@ -1,9 +1,11 @@
 package llm
 
 import (
+	"bytes"
 	"container/list"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -30,6 +32,7 @@ const (
 	AuthSchemeAPIKey = "Api-Key"
 
 	maxAPIKeyLen     = 512
+	maxModelNameLen  = 256
 	maxCachedClients = 256
 	clientCacheTTL   = 24 * time.Hour
 )
@@ -38,12 +41,14 @@ const (
 var (
 	ErrInvalidAPIKey = errors.New("invalid API key")
 	ErrMissingAPIKey = errors.New("API key is required")
+	ErrInvalidModel  = errors.New("invalid model name")
 )
 
 // Credentials identifies the LLM provider and per-session secret key of a student.
 type Credentials struct {
 	Provider string
 	APIKey   string
+	Model    string // выбранная студентом модель; пусто — серверный дефолт пресета
 }
 
 // ProviderPreset describes a selectable real LLM provider on the login page.
@@ -142,6 +147,12 @@ func (c Credentials) Validate() error {
 	if !IsProvider(c.Provider) {
 		return fmt.Errorf("unknown LLM provider %q", c.Provider)
 	}
+	model := strings.TrimSpace(c.Model)
+	if len(model) > maxModelNameLen || strings.IndexFunc(model, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r)
+	}) >= 0 {
+		return ErrInvalidModel
+	}
 	if len(key) > maxAPIKeyLen || strings.IndexFunc(key, func(r rune) bool {
 		return unicode.IsSpace(r) || unicode.IsControl(r)
 	}) >= 0 {
@@ -160,7 +171,7 @@ func (f *SessionFactory) Client(creds Credentials) (Client, error) {
 		return &MockClient{}, nil
 	}
 
-	cacheKey := sha256.Sum256([]byte(creds.Provider + "\x00" + creds.APIKey))
+	cacheKey := sha256.Sum256([]byte(creds.Provider + "\x00" + creds.APIKey + "\x00" + strings.TrimSpace(creds.Model)))
 	now := time.Now()
 
 	f.mu.Lock()
@@ -214,10 +225,14 @@ func (f *SessionFactory) buildClient(creds Credentials) (Client, error) {
 	if !ok {
 		return nil, fmt.Errorf("unknown LLM provider %q", creds.Provider)
 	}
+	model := strings.TrimSpace(creds.Model)
+	if model == "" {
+		model = preset.Model
+	}
 	return NewOpenAIClient(OpenAIOptions{
 		BaseURL:    preset.BaseURL,
 		APIKey:     creds.APIKey,
-		Model:      preset.Model,
+		Model:      model,
 		AuthScheme: preset.Auth,
 		HTTPClient: f.httpClient,
 	}), nil
@@ -250,6 +265,113 @@ func (f *SessionFactory) Validate(ctx context.Context, creds Credentials) error 
 	default:
 		return f.validateOpenAIKey(ctx, creds)
 	}
+}
+
+// ModelInfo describes one selectable model of a provider.
+type ModelInfo struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+}
+
+// Models returns the catalog of models available to the given credentials.
+// GigaChat не публикует каталог — возвращается настроенная сервером модель.
+// Каталог OpenAI-совместимого API недоступен или не содержит серверный дефолт —
+// он всё равно добавляется первым пунктом списка.
+func (f *SessionFactory) Models(ctx context.Context, creds Credentials) ([]ModelInfo, error) {
+	creds.Provider = NormalizeProvider(creds.Provider)
+	if err := creds.Validate(); err != nil {
+		return nil, err
+	}
+	preset, ok := f.preset(creds.Provider)
+	if !ok {
+		return nil, fmt.Errorf("unknown LLM provider %q", creds.Provider)
+	}
+	defaultModel := preset.Model
+	if creds.Model != "" {
+		defaultModel = creds.Model
+	}
+	if creds.Provider == ProviderGigaChat {
+		return []ModelInfo{{ID: defaultModel, Label: modelLabel(defaultModel)}}, nil
+	}
+
+	httpClient := f.httpClient
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: 15 * time.Second}
+	}
+	baseURL := strings.TrimRight(preset.BaseURL, "/")
+	if baseURL == "" {
+		baseURL = "https://api.openai.com/v1"
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/models", http.NoBody)
+	if err != nil {
+		return nil, fmt.Errorf("create models request: %w", err)
+	}
+	authScheme := preset.Auth
+	if authScheme == "" {
+		authScheme = AuthSchemeBearer
+	}
+	req.Header.Set("Authorization", authScheme+" "+creds.APIKey)
+	req.Header.Set("Accept", "application/json")
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("models request: %w", redactError(err, creds.APIKey))
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return nil, fmt.Errorf("read models response: %w", err)
+	}
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		return nil, fmt.Errorf("%w: provider rejected the API key (status %d)", ErrInvalidAPIKey, resp.StatusCode)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("models request failed (status %d): %s", resp.StatusCode, redactSecret(truncate(string(raw), 200), creds.APIKey))
+	}
+	var catalog struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if len(bytes.TrimSpace(raw)) > 0 {
+		if err := json.Unmarshal(raw, &catalog); err != nil {
+			return nil, fmt.Errorf("decode models response: %w", err)
+		}
+	}
+
+	models := make([]ModelInfo, 0, len(catalog.Data)+1)
+	seen := map[string]bool{}
+	for _, m := range catalog.Data {
+		if m.ID == "" || seen[m.ID] || strings.HasPrefix(m.ID, "emb://") {
+			continue
+		}
+		seen[m.ID] = true
+		models = append(models, ModelInfo{ID: m.ID, Label: modelLabel(m.ID)})
+	}
+	if !seen[defaultModel] {
+		suffix := "/" + defaultModel
+		matched := false
+		for id := range seen {
+			if strings.HasSuffix(id, suffix) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			models = append([]ModelInfo{{ID: defaultModel, Label: modelLabel(defaultModel)}}, models...)
+		}
+	}
+	return models, nil
+}
+
+// modelLabel сокращает URI модели до читаемого имени: gpt://<folder>/<name>/latest -> <name>.
+func modelLabel(id string) string {
+	label := id
+	if rest, ok := strings.CutPrefix(label, "gpt://"); ok {
+		if _, name, ok := strings.Cut(rest, "/"); ok {
+			label = name
+		}
+	}
+	return strings.TrimSuffix(label, "/latest")
 }
 
 func (f *SessionFactory) validateOpenAIKey(ctx context.Context, creds Credentials) error {

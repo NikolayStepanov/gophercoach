@@ -23,6 +23,9 @@
         </select>
         <label for="api_key">Ваш API-ключ</label>
         <input type="password" id="api_key" name="api_key" placeholder="Вставьте ключ провайдера" required autocomplete="off">
+        <label for="model">Модель</label>
+        <select id="model" name="model"></select>
+        <p class="hint" id="model-hint">Список моделей подгрузится по вашему ключу; если каталог недоступен, используется модель провайдера по умолчанию.</p>
         <p class="hint">Ключ вашего провайдера: для GigaChat — Basic-ключ из Sber Studio; для Cloud.ru — ключ Foundation Models; для Yandex AI Studio — Api-Key; для OpenAI-совместимых сервисов — их обычный ключ. Ключ хранится только в зашифрованной cookie вашей сессии: он не записывается в базу данных, отчёты и логи.</p>
       {{end}}
       {{if .Error}}<p class="error-text">{{.Error}}</p>{{end}}
@@ -30,5 +33,64 @@
     </form>
     <p class="hint">Получите идентификатор у бота MAX командой <code>/start</code>.</p>
   </main>
+  {{if not .MockMode}}
+  <script>
+  (function () {
+    var provider = document.getElementById('provider');
+    var keyInput = document.getElementById('api_key');
+    var modelSel = document.getElementById('model');
+    var hint = document.getElementById('model-hint');
+    var timer = null;
+
+    function setOptions(items) {
+      modelSel.textContent = '';
+      items.forEach(function (item) {
+        var opt = document.createElement('option');
+        opt.value = item.id;
+        opt.textContent = item.label || item.id;
+        modelSel.appendChild(opt);
+      });
+    }
+
+    function loadModels() {
+      var key = keyInput.value.trim();
+      if (!provider.value || key.length < 8) {
+        setOptions([]);
+        modelSel.disabled = true;
+        return;
+      }
+      modelSel.disabled = true;
+      hint.textContent = 'Загружаем список моделей…';
+      fetch('/api/v1/providers/models', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ provider: provider.value, api_key: key })
+      }).then(function (resp) {
+        if (!resp.ok) { throw new Error('http ' + resp.status); }
+        return resp.json();
+      }).then(function (data) {
+        var models = (data && data.models) || [];
+        if (!models.length) { models = [{ id: '', label: 'Модель провайдера по умолчанию' }]; }
+        setOptions(models);
+        modelSel.disabled = false;
+        hint.textContent = 'Выберите модель. Чтобы сменить модель позже, выйдите и войдите снова.';
+      }).catch(function () {
+        setOptions([{ id: '', label: 'Модель провайдера по умолчанию' }]);
+        modelSel.disabled = false;
+        hint.textContent = 'Каталог моделей недоступен — будет использована модель по умолчанию.';
+      });
+    }
+
+    function schedule() {
+      clearTimeout(timer);
+      timer = setTimeout(loadModels, 400);
+    }
+
+    provider.addEventListener('change', loadModels);
+    keyInput.addEventListener('input', schedule);
+    loadModels();
+  })();
+  </script>
+  {{end}}
 </body>
 </html>

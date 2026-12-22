@@ -77,6 +77,7 @@ func (s *Server) routes() {
 	s.mux.Handle("GET /api/v1/tasks/{id}/state", s.limit(s.apiLimiter, http.HandlerFunc(s.handleState)))
 	s.mux.Handle("POST /api/v1/tasks/{id}/submit", s.limit(s.apiLimiter, http.HandlerFunc(s.handleSubmit)))
 	s.mux.Handle("POST /api/v1/tasks/{id}/chat", s.limit(s.apiLimiter, http.HandlerFunc(s.handleChat)))
+	s.mux.Handle("POST /api/v1/providers/models", s.limit(s.loginLimiter, http.HandlerFunc(s.handleProviderModels)))
 
 	s.mux.HandleFunc("GET /teacher", s.handleTeacher)
 	s.mux.Handle("POST /teacher/login", s.limit(s.loginLimiter, http.HandlerFunc(s.handleTeacherLogin)))

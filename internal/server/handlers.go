@@ -83,7 +83,11 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 
 	creds := llm.Credentials{Provider: llm.ProviderMock}
 	if !s.mockMode() {
-		creds = llm.Credentials{Provider: provider, APIKey: strings.TrimSpace(r.FormValue("api_key"))}
+		creds = llm.Credentials{
+			Provider: provider,
+			APIKey:   strings.TrimSpace(r.FormValue("api_key")),
+			Model:    strings.TrimSpace(r.FormValue("model")),
+		}
 		if status, msg := s.validateStudentKey(r.Context(), creds); msg != "" {
 			s.renderLogin(w, status, code, provider, msg)
 			return
@@ -99,7 +103,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if s.mockMode() {
 		clearCookie(w, r, llmCookie)
 	} else {
-		sealed, sealErr := sealLLMCredentials(s.cfg.SessionSecret, creds.Provider, creds.APIKey, exp)
+		sealed, sealErr := sealLLMCredentials(s.cfg.SessionSecret, creds.Provider, creds.APIKey, creds.Model, exp)
 		if sealErr != nil {
 			slog.Error("seal llm credentials failed", "error", sealErr)
 			writeError(w, http.StatusInternalServerError, "Ошибка создания сессии")
@@ -114,6 +118,9 @@ func (s *Server) validateStudentKey(ctx context.Context, creds llm.Credentials) 
 	if err := creds.Validate(); err != nil {
 		if errors.Is(err, llm.ErrMissingAPIKey) {
 			return http.StatusBadRequest, "Введите ваш API-ключ для работы с ИИ-агентом."
+		}
+		if errors.Is(err, llm.ErrInvalidModel) {
+			return http.StatusBadRequest, "Некорректное имя модели. Выберите модель из списка."
 		}
 		return http.StatusBadRequest, "Некорректный формат API-ключа: без пробелов и переносов строк, до 512 символов."
 	}
@@ -133,6 +140,43 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	clearCookie(w, r, sessionCookie)
 	clearCookie(w, r, llmCookie)
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
+}
+
+// handleProviderModels возвращает каталог моделей провайдера, доступных ключу студента.
+// Эндпоинт неавторизованный (вызывается формой входа до создания сессии), ограничен
+// тем же лимитом, что и вход; ключ провайдера в логи не пишется.
+func (s *Server) handleProviderModels(w http.ResponseWriter, r *http.Request) {
+	if s.mockMode() {
+		writeError(w, http.StatusNotFound, "Каталог моделей недоступен в демонстрационном режиме")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 16*1024)
+	var req struct {
+		Provider string `json:"provider"`
+		APIKey   string `json:"api_key"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "Некорректный запрос")
+		return
+	}
+	creds := llm.Credentials{Provider: req.Provider, APIKey: strings.TrimSpace(req.APIKey)}
+	if err := creds.Validate(); err != nil {
+		writeError(w, http.StatusBadRequest, "Некорректные данные провайдера или ключа")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	models, err := s.llmFactory.Models(ctx, creds)
+	if err != nil {
+		slog.Warn("provider models request failed", "provider", creds.Provider, "error", err)
+		if errors.Is(err, llm.ErrInvalidAPIKey) {
+			writeError(w, http.StatusUnauthorized, "Провайдер отклонил API-ключ")
+			return
+		}
+		writeError(w, http.StatusBadGateway, "Не удалось получить каталог моделей провайдера")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"models": models})
 }
 
 // navSection — раздел с задачами для навигации (страница студента и панель преподавателя).
@@ -438,7 +482,7 @@ func (s *Server) hasValidLLMCookie(r *http.Request) bool {
 	if err != nil {
 		return false
 	}
-	provider, apiKey, err := openLLMCredentials(s.cfg.SessionSecret, cookie.Value)
+	provider, apiKey, _, err := openLLMCredentials(s.cfg.SessionSecret, cookie.Value)
 	if err != nil {
 		return false
 	}
@@ -463,12 +507,12 @@ func (s *Server) requireStudentLLM(w http.ResponseWriter, r *http.Request) (stri
 		writeError(w, http.StatusUnauthorized, "Сессия API-ключа не задана. Войдите заново.")
 		return "", nil, false
 	}
-	provider, apiKey, err := openLLMCredentials(s.cfg.SessionSecret, cookie.Value)
+	provider, apiKey, model, err := openLLMCredentials(s.cfg.SessionSecret, cookie.Value)
 	if err != nil {
 		writeError(w, http.StatusUnauthorized, "Сессия API-ключа истекла. Войдите заново.")
 		return "", nil, false
 	}
-	client, err := s.llmFactory.Client(llm.Credentials{Provider: provider, APIKey: apiKey})
+	client, err := s.llmFactory.Client(llm.Credentials{Provider: provider, APIKey: apiKey, Model: model})
 	if err != nil {
 		writeError(w, http.StatusUnauthorized, "Сессия API-ключа недействительна. Войдите заново.")
 		return "", nil, false
