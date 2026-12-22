@@ -18,12 +18,12 @@
       {{else}}
         <label for="provider">Провайдер ИИ</label>
         <select id="provider" name="provider">
-          <option value="gigachat" {{if eq .Provider "gigachat"}}selected{{end}}>GigaChat (Сбер)</option>
-          <option value="openai" {{if eq .Provider "openai"}}selected{{end}}>OpenAI-совместимый API</option>
+          {{range .Providers}}<option value="{{.ID}}" {{if eq $.Provider .ID}}selected{{end}}>{{.Title}}</option>
+          {{end}}
         </select>
         <label for="api_key">Ваш API-ключ</label>
         <input type="password" id="api_key" name="api_key" placeholder="Вставьте ключ провайдера" required autocomplete="off">
-        <p class="hint">Для GigaChat — Basic-ключ авторизации из Sber Studio; для OpenAI-совместимого API — ключ OpenAI, DeepSeek, OpenRouter, Kimi и т.п. Ключ хранится только в зашифрованной cookie вашей сессии: он не записывается в базу данных, отчёты и логи.</p>
+        <p class="hint">Ключ вашего провайдера: для GigaChat — Basic-ключ из Sber Studio; для Cloud.ru — ключ Foundation Models; для Yandex AI Studio — Api-Key; для OpenAI-совместимых сервисов — их обычный ключ. Ключ хранится только в зашифрованной cookie вашей сессии: он не записывается в базу данных, отчёты и логи.</p>
       {{end}}
       {{if .Error}}<p class="error-text">{{.Error}}</p>{{end}}
       <button type="submit" class="btn btn-primary">Войти</button>

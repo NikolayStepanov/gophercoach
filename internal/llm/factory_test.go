@@ -24,6 +24,8 @@ func TestCredentialsValidate(t *testing.T) {
 		{"missing key", Credentials{Provider: "openai"}, ErrMissingAPIKey},
 		{"whitespace key", Credentials{Provider: "openai", APIKey: "sk-abc def"}, ErrInvalidAPIKey},
 		{"too long", Credentials{Provider: "gigachat", APIKey: strings.Repeat("a", maxAPIKeyLen+1)}, ErrInvalidAPIKey},
+		{"cloudru with key", Credentials{Provider: "cloudru", APIKey: "cloud-key"}, nil},
+		{"yandex with key", Credentials{Provider: "yandex", APIKey: "yandex-key"}, nil},
 		{"unknown provider", Credentials{Provider: "unknown", APIKey: "key"}, errors.New("unknown")},
 	}
 	for _, tc := range cases {
@@ -158,5 +160,41 @@ func TestSessionFactoryValidateOpenAI(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), secretKey) {
 		t.Fatalf("API key leaked in 500 error: %v", err)
+	}
+}
+
+func TestSessionFactoryValidateYandexSendsApiKeyHeader(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/models" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Header.Get("Authorization") != "Api-Key yandex-secret" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	f := NewSessionFactory(&config.Config{
+		LLMProvider:   "gigachat",
+		YandexBaseURL: srv.URL,
+	})
+	creds := Credentials{Provider: "yandex", APIKey: "yandex-secret"}
+	if err := f.Validate(context.Background(), creds); err != nil {
+		t.Fatalf("yandex key rejected: %v", err)
+	}
+
+	client, err := f.Client(creds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oai, ok := client.(*OpenAIClient)
+	if !ok {
+		t.Fatalf("expected *OpenAIClient, got %T", client)
+	}
+	if oai.authScheme != AuthSchemeAPIKey || oai.baseURL != srv.URL {
+		t.Fatalf("unexpected client: scheme=%q base=%q", oai.authScheme, oai.baseURL)
 	}
 }

@@ -16,18 +16,34 @@ type OpenAIClient struct {
 	baseURL    string
 	apiKey     string
 	model      string
+	authScheme string
 	httpClient *http.Client
 }
 
+// OpenAIOptions configures an OpenAI-compatible client.
+type OpenAIOptions struct {
+	BaseURL    string
+	APIKey     string
+	Model      string
+	AuthScheme string // "Bearer" (по умолчанию) или "Api-Key" (Yandex AI Studio)
+	HTTPClient *http.Client
+}
+
 // NewOpenAIClient creates a client for baseURL with the given API key and model.
-func NewOpenAIClient(baseURL, apiKey, model string, httpClient *http.Client) *OpenAIClient {
+func NewOpenAIClient(opts OpenAIOptions) *OpenAIClient {
+	httpClient := opts.HTTPClient
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: 60 * time.Second}
 	}
+	authScheme := opts.AuthScheme
+	if authScheme == "" {
+		authScheme = "Bearer"
+	}
 	return &OpenAIClient{
-		baseURL:    strings.TrimRight(baseURL, "/"),
-		apiKey:     apiKey,
-		model:      model,
+		baseURL:    strings.TrimRight(opts.BaseURL, "/"),
+		apiKey:     opts.APIKey,
+		model:      opts.Model,
+		authScheme: authScheme,
 		httpClient: httpClient,
 	}
 }
@@ -63,7 +79,7 @@ func (c *OpenAIClient) Chat(ctx context.Context, messages []Message) (string, er
 		return "", fmt.Errorf("create openai request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+c.apiKey)
+	req.Header.Set("Authorization", c.authScheme+" "+c.apiKey)
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {

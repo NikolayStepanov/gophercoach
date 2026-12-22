@@ -54,6 +54,12 @@ type Config struct {
 	OpenAIAPIKey  string
 	OpenAIBaseURL string
 	OpenAIModel   string
+
+	// OpenAI-совместимые провайдеры с собственными ключами студентов.
+	CloudRUBaseURL string
+	CloudRUModel   string
+	YandexBaseURL  string
+	YandexModel    string
 }
 
 // Load читает конфигурацию из .env (если есть) и переменных окружения.
@@ -92,6 +98,10 @@ func Load() (*Config, error) {
 		OpenAIAPIKey:        os.Getenv("OPENAI_API_KEY"),
 		OpenAIBaseURL:       getEnv("OPENAI_BASE_URL", "https://api.openai.com/v1"),
 		OpenAIModel:         getEnv("OPENAI_MODEL", "gpt-4o-mini"),
+		CloudRUBaseURL:      getEnv("CLOUDRU_BASE_URL", "https://foundation-models.api.cloud.ru/v1"),
+		CloudRUModel:        getEnv("CLOUDRU_MODEL", "GigaChat/GigaChat-4-708B-A41"),
+		YandexBaseURL:       getEnv("YANDEX_BASE_URL", "https://llm.api.cloud.yandex.net/v1"),
+		YandexModel:         getEnv("YANDEX_MODEL", "yandexgpt-lite"),
 		TeacherMaxIDs:       make(map[int64]bool),
 	}
 

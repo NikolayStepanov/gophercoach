@@ -179,8 +179,18 @@ bash scripts/dev-down.sh --dir /tmp/gophercoach-dev.XXXXXX --clean
 | Режим | Как работает вход | Настройки сервера |
 |---|---|---|
 | `mock` (по умолчанию) | Локальная демонстрация без внешних API: поле API-ключа на форме входа скрыто, модель возвращает детерминированные теоретические ответы, подсказки трёх уровней и контрольные вопросы. | — |
-| `gigachat` | На форме входа студент выбирает провайдера (по умолчанию GigaChat) и вводит **свой Basic-ключ авторизации** из Sber Studio. Ключ проверяется через OAuth при входе. | `GIGACHAT_SCOPE`, `GIGACHAT_MODEL`, `GIGACHAT_BASE_URL`, `GIGACHAT_AUTH_URL`, опционально `GIGACHAT_CA_CERT` (PEM-сертификат Минцифры) |
-| `openai` | На форме входа студент выбирает OpenAI-совместимый API и вводит **свой API-ключ** (OpenAI, DeepSeek, OpenRouter, Kimi и т.п.). Ключ проверяется запросом `GET /models` (если прокси его не поддерживает, вход всё равно разрешается). | `OPENAI_BASE_URL`, `OPENAI_MODEL` |
+| реальный (`gigachat`, `cloudru`, `yandex` или `openai`) | На форме входа студент выбирает провайдера из списка и вводит **свой API-ключ**. `LLM_PROVIDER` задаёт лишь вариант по умолчанию в списке. | см. таблицу провайдеров ниже |
+
+Провайдеры на форме входа (клиенты создаются под ключом студента, серверные ключи не нужны):
+
+| Провайдер | Что вводит студент | Проверка ключа при входе | Настройки сервера |
+|---|---|---|---|
+| GigaChat (Сбер) | Basic-ключ авторизации из Sber Studio | Запрос OAuth-токена | `GIGACHAT_SCOPE`, `GIGACHAT_MODEL`, `GIGACHAT_BASE_URL`, `GIGACHAT_AUTH_URL`, опционально `GIGACHAT_CA_CERT` (PEM-сертификат Минцифры) |
+| Cloud.ru Foundation Models | API-ключ Cloud.ru | `GET /models` | `CLOUDRU_BASE_URL`, `CLOUDRU_MODEL` |
+| Yandex AI Studio | Api-Key из AI Studio | `GET /models` | `YANDEX_BASE_URL`, `YANDEX_MODEL` |
+| OpenAI / OpenRouter / DeepSeek и др. | API-ключ сервиса | `GET /models` (если прокси его не поддерживает, вход всё равно разрешается) | `OPENAI_BASE_URL`, `OPENAI_MODEL` |
+
+Cloud.ru, Yandex AI Studio и OpenAI-совместимые провайдеры используют один клиент (`internal/llm/openai.go`) с настраиваемой схемой авторизации (`Bearer` или `Api-Key`).
 
 Как изолируются и защищаются ключи студентов:
 
@@ -376,7 +386,7 @@ deploy/
 internal/
   agent/             оркестратор, агенты, промпты, фильтр утечек guardrail
   config/            загрузка и валидация конфигурации из .env и окружения
-  llm/               интерфейс LLMClient, SessionFactory (LRU-кэш сессий) и провайдеры mock, gigachat, openai
+  llm/               интерфейс LLMClient, SessionFactory (LRU-кэш сессий), пресеты провайдеров (gigachat, cloudru, yandex, openai) и mock
   maxbot/            логика команд бота, dev-симулятор, внутренний HTTP API
   privacy/           очистка ПДн и комментариев перед отправкой в LLM
   report/            генерация Markdown-отчётов в results/

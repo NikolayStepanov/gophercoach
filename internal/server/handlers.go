@@ -29,14 +29,14 @@ func (s *Server) mockMode() bool {
 
 func (s *Server) defaultRealProvider() string {
 	p := s.llmFactory.DefaultProvider()
-	if p != llm.ProviderGigaChat && p != llm.ProviderOpenAI {
+	if !llm.IsProvider(p) {
 		return llm.ProviderGigaChat
 	}
 	return p
 }
 
 func (s *Server) renderLogin(w http.ResponseWriter, status int, studentCode, provider, errMsg string) {
-	if provider != llm.ProviderGigaChat && provider != llm.ProviderOpenAI {
+	if !llm.IsProvider(provider) {
 		provider = s.defaultRealProvider()
 	}
 	w.WriteHeader(status)
@@ -44,6 +44,7 @@ func (s *Server) renderLogin(w http.ResponseWriter, status int, studentCode, pro
 		"Error":       errMsg,
 		"StudentCode": studentCode,
 		"Provider":    provider,
+		"Providers":   s.llmFactory.Presets(),
 		"MockMode":    s.mockMode(),
 	})
 }
@@ -61,6 +62,10 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	provider := llm.NormalizeProvider(r.FormValue("provider"))
 	if provider == llm.ProviderMock {
 		provider = s.defaultRealProvider()
+	}
+	if !llm.IsProvider(provider) {
+		s.renderLogin(w, http.StatusBadRequest, code, "", "Неизвестный провайдер ИИ. Выберите провайдера из списка.")
+		return
 	}
 	if !storage.CodeRegexp.MatchString(code) {
 		s.renderLogin(w, http.StatusBadRequest, code, provider, "Неверный формат идентификатора. Ожидается SL-XXXXXX.")

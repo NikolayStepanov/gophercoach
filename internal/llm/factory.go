@@ -20,7 +20,14 @@ import (
 const (
 	ProviderMock     = "mock"
 	ProviderGigaChat = "gigachat"
+	ProviderCloudRU  = "cloudru"
+	ProviderYandex   = "yandex"
 	ProviderOpenAI   = "openai"
+
+	// AuthSchemeBearer — стандартная авторизация OpenAI-совместимых API.
+	AuthSchemeBearer = "Bearer"
+	// AuthSchemeAPIKey — авторизация заголовком "Authorization: Api-Key <key>" (Yandex AI Studio).
+	AuthSchemeAPIKey = "Api-Key"
 
 	maxAPIKeyLen     = 512
 	maxCachedClients = 256
@@ -37,6 +44,15 @@ var (
 type Credentials struct {
 	Provider string
 	APIKey   string
+}
+
+// ProviderPreset describes a selectable real LLM provider on the login page.
+type ProviderPreset struct {
+	ID      string
+	Title   string
+	BaseURL string
+	Model   string
+	Auth    string // схема авторизации OpenAI-совместимых API; пусто для GigaChat (свой OAuth)
 }
 
 type cacheEntry struct {
@@ -85,18 +101,46 @@ func NormalizeProvider(p string) string {
 	return p
 }
 
+// IsProvider reports whether p is a known real (non-mock) provider.
+func IsProvider(p string) bool {
+	switch NormalizeProvider(p) {
+	case ProviderGigaChat, ProviderCloudRU, ProviderYandex, ProviderOpenAI:
+		return true
+	}
+	return false
+}
+
+// Presets returns the selectable real providers for the login page.
+func (f *SessionFactory) Presets() []ProviderPreset {
+	return []ProviderPreset{
+		{ID: ProviderGigaChat, Title: "GigaChat (Сбер)", BaseURL: f.cfg.GigaChatBaseURL, Model: f.cfg.GigaChatModel},
+		{ID: ProviderCloudRU, Title: "Cloud.ru Foundation Models", BaseURL: f.cfg.CloudRUBaseURL, Model: f.cfg.CloudRUModel, Auth: AuthSchemeBearer},
+		{ID: ProviderYandex, Title: "Yandex AI Studio", BaseURL: f.cfg.YandexBaseURL, Model: f.cfg.YandexModel, Auth: AuthSchemeAPIKey},
+		{ID: ProviderOpenAI, Title: "OpenAI / OpenRouter / DeepSeek", BaseURL: f.cfg.OpenAIBaseURL, Model: f.cfg.OpenAIModel, Auth: AuthSchemeBearer},
+	}
+}
+
+func (f *SessionFactory) preset(id string) (ProviderPreset, bool) {
+	id = NormalizeProvider(id)
+	for _, p := range f.Presets() {
+		if p.ID == id {
+			return p, true
+		}
+	}
+	return ProviderPreset{}, false
+}
+
 // Validate checks credential format without calling external APIs.
 func (c Credentials) Validate() error {
-	switch NormalizeProvider(c.Provider) {
-	case ProviderMock:
+	if NormalizeProvider(c.Provider) == ProviderMock {
 		return nil
-	case ProviderGigaChat, ProviderOpenAI:
-	default:
-		return fmt.Errorf("unknown LLM provider %q", c.Provider)
 	}
 	key := strings.TrimSpace(c.APIKey)
 	if key == "" {
 		return ErrMissingAPIKey
+	}
+	if !IsProvider(c.Provider) {
+		return fmt.Errorf("unknown LLM provider %q", c.Provider)
 	}
 	if len(key) > maxAPIKeyLen || strings.IndexFunc(key, func(r rune) bool {
 		return unicode.IsSpace(r) || unicode.IsControl(r)
@@ -155,8 +199,7 @@ func (f *SessionFactory) removeElement(el *list.Element) {
 }
 
 func (f *SessionFactory) buildClient(creds Credentials) (Client, error) {
-	switch creds.Provider {
-	case ProviderGigaChat:
+	if creds.Provider == ProviderGigaChat {
 		return NewGigaChatClient(GigaChatOptions{
 			AuthKey:    creds.APIKey,
 			Scope:      f.cfg.GigaChatScope,
@@ -166,11 +209,18 @@ func (f *SessionFactory) buildClient(creds Credentials) (Client, error) {
 			CACertPath: f.cfg.GigaChatCACert,
 			HTTPClient: f.httpClient,
 		})
-	case ProviderOpenAI:
-		return NewOpenAIClient(f.cfg.OpenAIBaseURL, creds.APIKey, f.cfg.OpenAIModel, f.httpClient), nil
-	default:
+	}
+	preset, ok := f.preset(creds.Provider)
+	if !ok {
 		return nil, fmt.Errorf("unknown LLM provider %q", creds.Provider)
 	}
+	return NewOpenAIClient(OpenAIOptions{
+		BaseURL:    preset.BaseURL,
+		APIKey:     creds.APIKey,
+		Model:      preset.Model,
+		AuthScheme: preset.Auth,
+		HTTPClient: f.httpClient,
+	}), nil
 }
 
 // Validate verifies the API key against the provider without running a chat completion.
@@ -197,15 +247,17 @@ func (f *SessionFactory) Validate(ctx context.Context, creds Credentials) error 
 			return classifyProviderError(err, creds.APIKey)
 		}
 		return nil
-	case ProviderOpenAI:
-		return f.validateOpenAIKey(ctx, creds)
 	default:
-		return nil
+		return f.validateOpenAIKey(ctx, creds)
 	}
 }
 
 func (f *SessionFactory) validateOpenAIKey(ctx context.Context, creds Credentials) error {
-	baseURL := strings.TrimRight(f.cfg.OpenAIBaseURL, "/")
+	preset, ok := f.preset(creds.Provider)
+	if !ok {
+		return fmt.Errorf("unknown LLM provider %q", creds.Provider)
+	}
+	baseURL := strings.TrimRight(preset.BaseURL, "/")
 	if baseURL == "" {
 		baseURL = "https://api.openai.com/v1"
 	}
@@ -213,7 +265,11 @@ func (f *SessionFactory) validateOpenAIKey(ctx context.Context, creds Credential
 	if err != nil {
 		return fmt.Errorf("create openai models request: %w", err)
 	}
-	req.Header.Set("Authorization", "Bearer "+creds.APIKey)
+	authScheme := preset.Auth
+	if authScheme == "" {
+		authScheme = AuthSchemeBearer
+	}
+	req.Header.Set("Authorization", authScheme+" "+creds.APIKey)
 	req.Header.Set("Accept", "application/json")
 
 	httpClient := f.httpClient

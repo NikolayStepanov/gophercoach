@@ -27,12 +27,47 @@ func TestOpenAIClientChat(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	client := NewOpenAIClient(srv.URL, "test-key", "test-model", srv.Client())
+	client := NewOpenAIClient(OpenAIOptions{
+		BaseURL:    srv.URL,
+		APIKey:     "test-key",
+		Model:      "test-model",
+		HTTPClient: srv.Client(),
+	})
 	got, err := client.Chat(context.Background(), []Message{{Role: RoleUser, Content: "Привет"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got != "Ответ модели" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestOpenAIClientApiKeyAuthScheme(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Api-Key yandex-key" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{
+				{"message": map[string]string{"role": "assistant", "content": "Ответ YandexGPT"}},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	client := NewOpenAIClient(OpenAIOptions{
+		BaseURL:    srv.URL,
+		APIKey:     "yandex-key",
+		Model:      "yandexgpt-lite",
+		AuthScheme: AuthSchemeAPIKey,
+		HTTPClient: srv.Client(),
+	})
+	got, err := client.Chat(context.Background(), []Message{{Role: RoleUser, Content: "Привет"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, "YandexGPT") {
 		t.Fatalf("got %q", got)
 	}
 }
