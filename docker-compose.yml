@@ -27,7 +27,9 @@ services:
       GIGACHAT_MODEL: "${GIGACHAT_MODEL:-GigaChat}"
       GIGACHAT_BASE_URL: "${GIGACHAT_BASE_URL:-https://api.giga.chat/v1}"
       GIGACHAT_AUTH_URL: "${GIGACHAT_AUTH_URL:-https://ngw.devices.sberbank.ru:9443/api/v2/oauth}"
-      GIGACHAT_CA_CERT: "${GIGACHAT_CA_CERT:-}"
+      # Корень НУЦ Минцифры: api.giga.chat и ngw.devices.sberbank.ru не подписаны
+      # в стандартных Alpine-сборках ca-certificates.
+      GIGACHAT_CA_CERT: "${GIGACHAT_CA_CERT:-/app/configs/certs/russian_trusted_root_ca.pem}"
       OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
       OPENAI_BASE_URL: "${OPENAI_BASE_URL:-https://api.openai.com/v1}"
       OPENAI_MODEL: "${OPENAI_MODEL:-gpt-4o-mini}"
@@ -35,6 +37,7 @@ services:
       - app-data:/app/data
       - app-results:/app/results
       - app-tasks:/app/tasks
+      - ./configs/certs/russian_trusted_root_ca.pem:/app/configs/certs/russian_trusted_root_ca.pem:ro
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
       interval: 10s
