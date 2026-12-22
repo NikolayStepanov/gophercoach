@@ -79,6 +79,22 @@ def limits_line(num: int, time_limit_ms: int) -> str:
     return f'  - "Лимиты по условию: {limits[num]} (лимит времени на тест — {time_limit_ms} мс)."\n'
 
 
+def validate_statement(task_id: str, text: str) -> None:
+    """task.md не должен содержать битые fence-ограждения: ``` внутри текстовой
+    строки или нечётное число fence-строк — иначе условие отобразится сырым Markdown."""
+    fences = 0
+    for lineno, line in enumerate(text.splitlines(), start=1):
+        if "```" not in line:
+            continue
+        if not line.lstrip(" \t").startswith("```"):
+            raise SystemExit(
+                f"{task_id}/task.md:{lineno}: ``` внутри текстовой строки испортит рендеринг условия"
+            )
+        fences += 1
+    if fences % 2:
+        raise SystemExit(f"{task_id}/task.md: нечётное число fence-строк ({fences}) — незакрытый блок кода")
+
+
 def build(target: Path) -> None:
     for num, meta in TASKS.items():
         task_id = f"task_{num:02d}"
@@ -86,6 +102,7 @@ def build(target: Path) -> None:
         dst = target / task_id
         if not src.is_dir():
             raise SystemExit(f"materials task not found: {src}")
+        validate_statement(task_id, (src / "task.md").read_text(encoding="utf-8"))
         dst.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src / "task.md", dst / "task.md")
         shutil.copyfile(src / "template.go", dst / "template.go")

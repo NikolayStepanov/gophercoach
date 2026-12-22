@@ -6,6 +6,7 @@ package tasks
 
 import (
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -245,6 +246,9 @@ func loadTask(root, dirName string) (*Task, error) {
 	if task.Statement, err = read("task.md"); err != nil {
 		return nil, err
 	}
+	if statementFenceIssues(task.Statement) {
+		slog.Warn("условие задания содержит небалансные code fences — Markdown отобразится сырым текстом", "task", meta.ID)
+	}
 	if task.Template, err = read("template.go"); err != nil {
 		return nil, err
 	}
@@ -360,6 +364,24 @@ func (r *Registry) Sections() []Section {
 		}
 	}
 	return out
+}
+
+// statementFenceIssues сообщает, что условие содержит подозрительные
+// fence-ограждения: ``` внутри текстовой строки или нечётное число fence-строк.
+// Такое условие рендерится как сырой Markdown.
+func statementFenceIssues(statement string) bool {
+	fences := 0
+	for line := range strings.Lines(statement) {
+		line = strings.TrimRight(line, "\r\n")
+		if !strings.Contains(line, "```") {
+			continue
+		}
+		if !strings.HasPrefix(strings.TrimLeft(line, " \t"), "```") {
+			return true
+		}
+		fences++
+	}
+	return fences%2 != 0
 }
 
 // Default возвращает первое задание раздела или nil.
