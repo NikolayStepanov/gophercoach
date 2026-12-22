@@ -101,7 +101,7 @@ func Load() (*Config, error) {
 		CloudRUBaseURL:      getEnv("CLOUDRU_BASE_URL", "https://foundation-models.api.cloud.ru/v1"),
 		CloudRUModel:        getEnv("CLOUDRU_MODEL", "GigaChat/GigaChat-4-708B-A41"),
 		YandexBaseURL:       getEnv("YANDEX_BASE_URL", "https://llm.api.cloud.yandex.net/v1"),
-		YandexModel:         getEnv("YANDEX_MODEL", "yandexgpt-lite"),
+		YandexModel:         getEnv("YANDEX_MODEL", "yandexgpt/latest"),
 		TeacherMaxIDs:       make(map[int64]bool),
 	}
 

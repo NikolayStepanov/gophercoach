@@ -187,7 +187,7 @@ bash scripts/dev-down.sh --dir /tmp/gophercoach-dev.XXXXXX --clean
 |---|---|---|---|
 | GigaChat (Сбер) | Basic-ключ авторизации из Sber Studio | Запрос OAuth-токена | `GIGACHAT_SCOPE`, `GIGACHAT_MODEL`, `GIGACHAT_BASE_URL`, `GIGACHAT_AUTH_URL`, опционально `GIGACHAT_CA_CERT` (PEM-сертификат Минцифры) |
 | Cloud.ru Foundation Models | API-ключ Cloud.ru | `GET /models` | `CLOUDRU_BASE_URL`, `CLOUDRU_MODEL` |
-| Yandex AI Studio | Api-Key из AI Studio | `GET /models` | `YANDEX_BASE_URL`, `YANDEX_MODEL` |
+| Yandex AI Studio | Api-Key из AI Studio | `GET /models` | `YANDEX_BASE_URL`, `YANDEX_MODEL` (короткое имя, например `yandexgpt/latest`; сервер сам разворачивает его в `gpt://<folder>/<model>` по каталогу ключа студента — folder у каждого ключа свой) |
 | OpenAI / OpenRouter / DeepSeek и др. | API-ключ сервиса | `GET /models` (если прокси его не поддерживает, вход всё равно разрешается) | `OPENAI_BASE_URL`, `OPENAI_MODEL` |
 
 Cloud.ru, Yandex AI Studio и OpenAI-совместимые провайдеры используют один клиент (`internal/llm/openai.go`) с настраиваемой схемой авторизации (`Bearer` или `Api-Key`).

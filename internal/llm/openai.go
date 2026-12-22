@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -18,6 +19,9 @@ type OpenAIClient struct {
 	model      string
 	authScheme string
 	httpClient *http.Client
+
+	mu           sync.Mutex
+	modelChecked bool
 }
 
 // OpenAIOptions configures an OpenAI-compatible client.
@@ -65,8 +69,12 @@ type chatResponse struct {
 
 // Chat requests a completion from the OpenAI-compatible endpoint.
 func (c *OpenAIClient) Chat(ctx context.Context, messages []Message) (string, error) {
+	model, err := c.resolveModel(ctx)
+	if err != nil {
+		return "", err
+	}
 	body, err := json.Marshal(chatRequest{
-		Model:       c.model,
+		Model:       model,
 		Messages:    messages,
 		Temperature: 0.3,
 	})
@@ -106,4 +114,53 @@ func (c *OpenAIClient) Chat(ctx context.Context, messages []Message) (string, er
 		return "", fmt.Errorf("openai returned no choices")
 	}
 	return strings.TrimSpace(parsed.Choices[0].Message.Content), nil
+}
+
+// resolveModel expands a short model name into a full provider URI using the
+// /models catalog of the given key. Yandex AI Studio требует URI вида
+// gpt://<folder>/<model>, а folder у каждого API-ключа свой, поэтому имя
+// модели разрешается по каталогу ключа. Каталог недоступен или имя не найдено —
+// оригинальное имя сохраняется (часть OpenAI-совместимых API каталог не публикует).
+func (c *OpenAIClient) resolveModel(ctx context.Context) (string, error) {
+	if strings.Contains(c.model, "://") {
+		return c.model, nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.modelChecked {
+		return c.model, nil
+	}
+	c.modelChecked = true
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/models", http.NoBody)
+	if err != nil {
+		return c.model, nil
+	}
+	req.Header.Set("Authorization", c.authScheme+" "+c.apiKey)
+	req.Header.Set("Accept", "application/json")
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return c.model, nil
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+		return c.model, nil
+	}
+	var catalog struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&catalog); err != nil {
+		return c.model, nil
+	}
+	suffix := "/" + c.model
+	for _, m := range catalog.Data {
+		if m.ID == c.model || strings.HasSuffix(m.ID, suffix) {
+			c.model = m.ID
+			return c.model, nil
+		}
+	}
+	return c.model, nil
 }

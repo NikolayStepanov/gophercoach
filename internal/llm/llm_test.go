@@ -13,6 +13,10 @@ import (
 
 func TestOpenAIClientChat(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/models" {
+			http.NotFound(w, r)
+			return
+		}
 		if r.URL.Path != "/chat/completions" {
 			t.Errorf("unexpected path %s", r.URL.Path)
 		}
@@ -69,6 +73,58 @@ func TestOpenAIClientApiKeyAuthScheme(t *testing.T) {
 	}
 	if !strings.Contains(got, "YandexGPT") {
 		t.Fatalf("got %q", got)
+	}
+}
+
+func TestOpenAIClientResolvesShortModelName(t *testing.T) {
+	var gotModel string
+	var modelsCalls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/models":
+			modelsCalls++
+			if r.Header.Get("Authorization") != "Api-Key yandex-key" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": []map[string]string{
+					{"id": "gpt://folder-a/yandexgpt/latest"},
+					{"id": "gpt://folder-a/yandexgpt-5.1/latest"},
+				},
+			})
+		case "/chat/completions":
+			var req chatRequest
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			gotModel = req.Model
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"choices": []map[string]any{
+					{"message": map[string]string{"role": "assistant", "content": "ok"}},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	client := NewOpenAIClient(OpenAIOptions{
+		BaseURL:    srv.URL,
+		APIKey:     "yandex-key",
+		Model:      "yandexgpt/latest",
+		AuthScheme: AuthSchemeAPIKey,
+		HTTPClient: srv.Client(),
+	})
+	for range 2 {
+		if _, err := client.Chat(context.Background(), []Message{{Role: RoleUser, Content: "hi"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if gotModel != "gpt://folder-a/yandexgpt/latest" {
+		t.Fatalf("model not resolved, got %q", gotModel)
+	}
+	if modelsCalls != 1 {
+		t.Fatalf("model resolution must be cached (1 /models call), got %d", modelsCalls)
 	}
 }
 
