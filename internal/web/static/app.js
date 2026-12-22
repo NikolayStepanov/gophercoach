@@ -20,6 +20,30 @@
     orchestrator: 'Ассистент',
   };
 
+  // Вердикты в стиле контест-платформ: [код, название].
+  const verdictNames = {
+    checking: ['CH', 'Проверяется'],
+    passed: ['OK', 'Зачтено'],
+    failed: ['WA', 'Неверный ответ'],
+    compile_error: ['CE', 'Ошибка компиляции'],
+    timeout: ['TL', 'Лимит времени'],
+    runtime_error: ['RE', 'Ошибка выполнения'],
+    lint_failed: ['LF', 'Замечания линтера'],
+    rejected: ['RJ', 'Отклонено'],
+    internal_error: ['IE', 'Внутренняя ошибка'],
+  };
+
+  const stageNames = {
+    lint: 'Линтер',
+    compile: 'Компиляция',
+    test: 'Тесты',
+  };
+
+  function verdictText(status) {
+    const v = verdictNames[status] || [status, status];
+    return `${v[0]} · ${v[1]}`;
+  }
+
   const panels = {
     materials: document.getElementById('panel-materials'),
     solution: document.getElementById('panel-solution'),
@@ -183,7 +207,13 @@
       const det = document.createElement('details');
       det.className = 'attempt-card';
       const summary = document.createElement('summary');
-      summary.textContent = `Попытка #${attempts.length - idx} — ${a.status} (${a.passed_tests}/${a.total_tests}) · ${new Date(a.created_at).toLocaleString()}`;
+      const badge = document.createElement('span');
+      badge.className = 'status-badge status-' + a.status;
+      badge.textContent = verdictText(a.status);
+      summary.append(`Попытка #${attempts.length - idx} `);
+      summary.appendChild(badge);
+      const testsSuffix = a.total_tests > 0 ? ` · ${a.passed_tests}/${a.total_tests} тестов` : '';
+      summary.append(document.createTextNode(`${testsSuffix} · ${new Date(a.created_at).toLocaleString()}`));
       det.appendChild(summary);
       const pre = document.createElement('pre');
       const code = document.createElement('code');
@@ -201,21 +231,100 @@
     syncEditorSize();
   });
 
-  function showResult(res) {
+  function showChecking() {
     const panel = document.getElementById('result-panel');
     panel.classList.remove('hidden');
     const badge = document.getElementById('result-status');
-    badge.textContent = res.status;
-    badge.className = 'status-badge status-' + res.status;
-    document.getElementById('result-tests').textContent = `Пройдено тестов: ${res.passed} из ${res.total}`;
-    document.getElementById('result-output').textContent = res.output || '';
+    badge.textContent = verdictText('checking');
+    badge.className = 'status-badge status-checking';
+    document.getElementById('result-tests').textContent = '';
+    document.getElementById('result-stages').innerHTML = '';
+    document.getElementById('result-output').textContent =
+      'Посылка принята. Проверка займёт от нескольких секунд до пары минут: линтер → компиляция → тесты.';
+    document.getElementById('failed-block').classList.add('hidden');
+    document.getElementById('lint-block').classList.add('hidden');
+    syncEditorSize();
+  }
+
+  function renderStages(stages) {
+    const list = document.getElementById('result-stages');
+    list.innerHTML = '';
+    (stages || []).forEach((s) => {
+      const li = document.createElement('li');
+      li.className = 'stage-item stage-' + s.status;
+      const mark = s.status === 'ok' ? '✓' : s.status === 'skipped' ? '—' : '✗';
+      const name = stageNames[s.name] || s.name;
+      li.textContent = s.detail ? `${mark} ${name}: ${s.detail}` : `${mark} ${name}`;
+      list.appendChild(li);
+    });
+  }
+
+  function renderFailedDetails(details) {
+    const block = document.getElementById('failed-block');
+    const list = document.getElementById('failed-list');
+    list.innerHTML = '';
+    const sources = (details && details.failed_test_sources) || [];
+    const cases = (details && details.failed_cases) || [];
+    if (!sources.length && !cases.length) {
+      block.classList.add('hidden');
+      return;
+    }
+    block.classList.remove('hidden');
+    sources.forEach((s) => {
+      const det = document.createElement('details');
+      det.className = 'failed-item';
+      const summary = document.createElement('summary');
+      summary.textContent = `Тест ${s.name}`;
+      const pre = document.createElement('pre');
+      const code = document.createElement('code');
+      code.className = 'language-go';
+      code.textContent = s.source;
+      pre.appendChild(code);
+      det.append(summary, pre);
+      list.appendChild(det);
+      enhanceContent(det);
+    });
+    cases.forEach((c) => {
+      const det = document.createElement('details');
+      det.className = 'failed-item';
+      const summary = document.createElement('summary');
+      summary.textContent = `Тест ${c.name}`;
+      det.appendChild(summary);
+      [
+        ['Вход', c.input],
+        ['Ожидаемый вывод', c.expected],
+        ['Фактический вывод', c.actual],
+      ].forEach(([label, text]) => {
+        const labelEl = document.createElement('div');
+        labelEl.className = 'case-label';
+        labelEl.textContent = label;
+        const pre = document.createElement('pre');
+        pre.className = 'output-pre';
+        pre.textContent = text || '';
+        det.append(labelEl, pre);
+      });
+      list.appendChild(det);
+    });
+  }
+
+  function showResult(attempt) {
+    const panel = document.getElementById('result-panel');
+    panel.classList.remove('hidden');
+    const badge = document.getElementById('result-status');
+    badge.textContent = verdictText(attempt.status);
+    badge.className = 'status-badge status-' + attempt.status;
+    document.getElementById('result-tests').textContent =
+      attempt.total_tests > 0 ? `Пройдено тестов: ${attempt.passed_tests} из ${attempt.total_tests}` : '';
+    renderStages(attempt.details && attempt.details.stages);
+    document.getElementById('result-output').textContent = attempt.output || '';
+    renderFailedDetails(attempt.details);
 
     const lintBlock = document.getElementById('lint-block');
     const lintList = document.getElementById('lint-list');
     lintList.innerHTML = '';
-    if (res.lint_warnings && res.lint_warnings.length) {
+    if (attempt.lint_warnings && attempt.lint_warnings.length) {
       lintBlock.classList.remove('hidden');
-      res.lint_warnings.forEach((w) => {
+      attempt.lint_warnings.forEach((w) => {
         const li = document.createElement('li');
         li.className = 'lint-item';
         li.textContent = `Строка ${w.line} (${w.linter}): ${w.message}`;
@@ -231,18 +340,50 @@
     syncEditorSize();
   }
 
+  function renderMessages(messages) {
+    const box = document.getElementById('chat-messages');
+    box.innerHTML = '';
+    (messages || []).forEach((m) => addMessage(m.role, m.agent_role, m.content, m.content_html));
+    updateSuggestions();
+  }
+
   async function loadState() {
     try {
       const resp = await fetch(`/api/v1/tasks/${taskID}/state`);
       if (!resp.ok) return;
       const data = await resp.json();
       renderAttempts(data.attempts || []);
-      document.getElementById('chat-messages').innerHTML = '';
-      (data.messages || []).forEach((m) => addMessage(m.role, m.agent_role, m.content, m.content_html));
-      updateSuggestions();
+      renderMessages(data.messages || []);
     } catch (err) {
       console.error('loadState', err);
     }
+  }
+
+  async function pollAttempt(attemptId) {
+    const btn = document.getElementById('submit-btn');
+    for (let i = 0; i < 150; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      let data = null;
+      try {
+        const resp = await fetch(`/api/v1/tasks/${taskID}/state`);
+        if (resp.ok) data = await resp.json();
+      } catch (err) {
+        console.error('pollAttempt', err);
+      }
+      if (!data) continue;
+      renderAttempts(data.attempts || []);
+      renderMessages(data.messages || []);
+      const attempt = (data.attempts || []).find((x) => x.id === attemptId);
+      if (attempt && attempt.status !== 'checking') {
+        showResult(attempt);
+        btn.disabled = false;
+        btn.textContent = 'Проверить решение';
+        return;
+      }
+    }
+    alert('Проверка занимает слишком много времени. Обновите страницу позже — результат появится в истории посылок.');
+    btn.disabled = false;
+    btn.textContent = 'Проверить решение';
   }
 
   document.getElementById('submit-btn').addEventListener('click', async () => {
@@ -263,16 +404,18 @@
           return;
         }
         alert(data.error || 'Ошибка проверки');
+        btn.disabled = false;
+        btn.textContent = 'Проверить решение';
         return;
       }
       solutionOpen = true;
       chatOpen = true;
       applyLayout();
-      showResult(data.result);
+      showChecking();
       await loadState();
+      pollAttempt(data.attempt_id);
     } catch (err) {
       alert('Сетевая ошибка при проверке');
-    } finally {
       btn.disabled = false;
       btn.textContent = 'Проверить решение';
     }

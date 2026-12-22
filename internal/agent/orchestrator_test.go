@@ -84,6 +84,50 @@ func readCode(t *testing.T, name string) string {
 	return string(b)
 }
 
+// waitAttempt дожидается финального статуса попытки и возвращает её из хранилища.
+func waitAttempt(t *testing.T, store *storage.Store, code string, attemptID int64) *storage.Attempt {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		attempts, err := store.ListAttempts(context.Background(), code, "gradient_descent")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, a := range attempts {
+			if a.ID == attemptID {
+				if a.Status == runner.StatusChecking {
+					time.Sleep(50 * time.Millisecond)
+					continue
+				}
+				return a
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("attempt %d did not finish in time", attemptID)
+	return nil
+}
+
+// waitAssistantMessage дожидается сохранённого ответа агента на попытку.
+func waitAssistantMessage(t *testing.T, store *storage.Store, code string, attemptID int64) storage.ChatMessage {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		msgs, err := store.ListMessages(context.Background(), code, "gradient_descent", 50)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range msgs {
+			if m.AttemptID == attemptID && m.Role == "assistant" {
+				return *m
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("no assistant message for attempt %d", attemptID)
+	return storage.ChatMessage{}
+}
+
 func TestOrchestratorRoutingAndNoPIIToLLM(t *testing.T) {
 	orch, spy, store := setupOrchestrator(t)
 	ctx := context.Background()
@@ -112,24 +156,48 @@ func TestOrchestratorRoutingAndNoPIIToLLM(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sub.Result.Status != runner.StatusFailed || sub.AgentRole != "hint" || sub.State.HintLevel != 1 {
-		t.Fatalf("unexpected submit response: %+v", sub)
+	if sub.Status != runner.StatusChecking {
+		t.Fatalf("expected checking status, got %+v", sub)
+	}
+	attempt := waitAttempt(t, store, code, sub.AttemptID)
+	if attempt.Status != runner.StatusFailed {
+		t.Fatalf("expected failed attempt, got %+v", attempt)
+	}
+	state, err := store.GetDialogState(ctx, code, "gradient_descent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.HintLevel != 1 {
+		t.Fatalf("expected hint level 1 after first failure, got %d", state.HintLevel)
 	}
 
 	sub2, err := orch.HandleSubmit(ctx, spy, code, "gradient_descent", readCode(t, "no_average.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sub2.State.HintLevel != 2 {
-		t.Fatalf("expected hint level 2 after second failure, got %d", sub2.State.HintLevel)
+	waitAttempt(t, store, code, sub2.AttemptID)
+	state, err = store.GetDialogState(ctx, code, "gradient_descent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.HintLevel != 2 {
+		t.Fatalf("expected hint level 2 after second failure, got %d", state.HintLevel)
 	}
 
 	pass, err := orch.HandleSubmit(ctx, spy, code, "gradient_descent", readCode(t, "pii_leak.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pass.Result.Status != runner.StatusPassed || !pass.State.PendingComprehension {
-		t.Fatalf("expected passed with pending comprehension, got %+v", pass)
+	attempt = waitAttempt(t, store, code, pass.AttemptID)
+	if attempt.Status != runner.StatusPassed {
+		t.Fatalf("expected passed attempt, got %+v", attempt)
+	}
+	state, err = store.GetDialogState(ctx, code, "gradient_descent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !state.PendingComprehension {
+		t.Fatalf("expected pending comprehension after pass, got %+v", state)
 	}
 
 	eval, err := orch.HandleChat(ctx, spy, code, "gradient_descent", "Градиент вычитают, потому что он показывает направление роста ошибки.")
@@ -154,23 +222,29 @@ func TestOrchestratorRoutingAndNoPIIToLLM(t *testing.T) {
 }
 
 func TestOrchestratorRecommendsTeacherAfterFiveFailures(t *testing.T) {
-	orch, spy, _ := setupOrchestrator(t)
+	orch, spy, store := setupOrchestrator(t)
 	ctx := context.Background()
 	code := "SL-5FAIL1"
 
-	var last *SubmitResponse
+	var lastAttemptID int64
 	for range 5 {
 		res, err := orch.HandleSubmit(ctx, spy, code, "gradient_descent", readCode(t, "compile_error.go"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		last = res
+		waitAttempt(t, store, code, res.AttemptID)
+		lastAttemptID = res.AttemptID
 	}
-	if last.State.HintLevel != 3 {
-		t.Fatalf("expected max hint level 3, got %d", last.State.HintLevel)
+	state, err := store.GetDialogState(ctx, code, "gradient_descent")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(last.Reply, "обратиться к преподавателю") {
-		t.Fatalf("expected teacher recommendation after 5 failures, got: %s", last.Reply)
+	if state.HintLevel != 3 {
+		t.Fatalf("expected max hint level 3, got %d", state.HintLevel)
+	}
+	last := waitAssistantMessage(t, store, code, lastAttemptID)
+	if last.AgentRole != "hint" || !strings.Contains(last.Content, "обратиться к преподавателю") {
+		t.Fatalf("expected teacher recommendation after 5 failures, got: %+v", last)
 	}
 }
 
@@ -198,14 +272,22 @@ func TestOrchestratorSubmitKeepsResultWhenLLMFails(t *testing.T) {
 	if err != nil {
 		t.Fatalf("HandleSubmit returned error despite completed check: %v", err)
 	}
-	if res.Result.Status != runner.StatusPassed || res.AgentRole != "orchestrator" || res.State.PendingComprehension {
-		t.Fatalf("unexpected response on LLM failure: %+v", res)
+	attempt := waitAttempt(t, store, code, res.AttemptID)
+	if attempt.Status != runner.StatusPassed {
+		t.Fatalf("expected passed attempt, got %+v", attempt)
 	}
-	if !strings.Contains(res.Reply, "зачтено") && !strings.Contains(res.Reply, "passed") {
-		t.Fatalf("reply lost test verdict: %s", res.Reply)
+	state, err := store.GetDialogState(ctx, code, "gradient_descent")
+	if err != nil {
+		t.Fatal(err)
 	}
-	attempt, err := store.LatestAttempt(ctx, code, "gradient_descent")
-	if err != nil || attempt.Status != runner.StatusPassed {
-		t.Fatalf("attempt not persisted: %+v, err=%v", attempt, err)
+	if state.PendingComprehension {
+		t.Fatalf("comprehension must not pend on LLM failure, got %+v", state)
+	}
+	last := waitAssistantMessage(t, store, code, res.AttemptID)
+	if last.AgentRole != "orchestrator" {
+		t.Fatalf("expected orchestrator fallback role, got %s", last.AgentRole)
+	}
+	if !strings.Contains(last.Content, "OK") && !strings.Contains(last.Content, "Зачтено") {
+		t.Fatalf("reply lost test verdict: %s", last.Content)
 	}
 }

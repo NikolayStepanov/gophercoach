@@ -10,6 +10,7 @@ import (
 	"strings"
 	"text/template"
 
+	"gophercoach/internal/runner"
 	"gophercoach/internal/storage"
 	"gophercoach/internal/tasks"
 )
@@ -112,25 +113,12 @@ type viewData struct {
 }
 
 func buildViewData(task *tasks.Task, sum *storage.StudentSummary, st *storage.DialogState, attempts []*storage.Attempt) viewData {
-	statusLabels := map[string]string{ // #nosec G101 -- UI status labels, not credentials
-		"not_started":   "Не начата",
-		"passed":        "Пройдена (`passed`)",
-		"failed":        "В процессе (`failed`)",
-		"compile_error": "В процессе (`compile_error`)",
-		"timeout":       "В процессе (`timeout`)",
-		"rejected":      "Отклонена (`rejected`)",
-	}
-	label := statusLabels[sum.Status]
-	if label == "" {
-		label = sum.Status
-	}
-
 	data := viewData{
 		StudentCode:   sum.StudentCode,
 		TaskTitle:     task.Meta.ShortTitle,
 		TaskID:        task.Meta.ID,
 		UpdatedAt:     sum.UpdatedAt.Local().Format("2006-01-02 15:04:05"),
-		StatusLabel:   label,
+		StatusLabel:   statusLabel(sum.Status),
 		AttemptsCount: sum.Attempts,
 		SuccessInfo:   "пока нет",
 		Grade:         sum.Grade,
@@ -168,7 +156,7 @@ func buildViewData(task *tasks.Task, sum *storage.StudentSummary, st *storage.Di
 		row := attemptRow{
 			Num:       i + 1,
 			CreatedAt: a.CreatedAt.Local().Format("2006-01-02 15:04:05"),
-			Status:    string(a.Status),
+			Status:    runner.VerdictCode(a.Status) + " — " + statusLabel(string(a.Status)),
 			Passed:    a.PassedTests,
 			Total:     a.TotalTests,
 			LintCount: len(a.LintWarnings),
@@ -187,6 +175,14 @@ func buildViewData(task *tasks.Task, sum *storage.StudentSummary, st *storage.Di
 		data.FinalCode = task.Template
 	}
 	return data
+}
+
+// statusLabel возвращает человекочитаемое название вердикта; not_started — не статус раннера.
+func statusLabel(status string) string {
+	if status == "not_started" {
+		return "Не начата"
+	}
+	return runner.VerdictLabel(runner.Status(status))
 }
 
 func summarizeFailure(a *storage.Attempt) string {

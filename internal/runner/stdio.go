@@ -104,34 +104,43 @@ func summarizeStdio(checkCtx context.Context, task *tasks.Task, outcomes []stdio
 	passed := 0
 	var failed []string
 	var problems []string
+	var cases []FailedCase
+	anyTimedOut := false
+	anyRuntimeErr := false
 	for i, outcome := range outcomes {
 		test := task.StdioTests[i]
 		switch {
 		case outcome.timedOut:
+			anyTimedOut = true
 			failed = append(failed, test.Name)
 			problems = append(problems, fmt.Sprintf("тест %s: превышен лимит времени (%d мс)", test.Name, testTimeLimitMs(task)))
 		case outcome.exitCode != 0:
+			anyRuntimeErr = true
 			failed = append(failed, test.Name)
 			reason := fmt.Sprintf("программа завершилась с кодом %d", outcome.exitCode)
 			if first := firstLine(outcome.stderr); first != "" {
 				reason += ": " + first
 			}
 			problems = append(problems, "тест "+test.Name+": "+reason)
+			cases = append(cases, failedCase(i, test, outcome))
 		default:
 			if err := compareStdio(task, test, outcome.stdout); err != nil {
 				failed = append(failed, test.Name)
 				problems = append(problems, fmt.Sprintf("тест %s: %v", test.Name, err))
+				cases = append(cases, failedCase(i, test, outcome))
 			} else {
 				passed++
 			}
 		}
 	}
 	status := StatusPassed
-	if len(failed) > 0 {
-		status = StatusFailed
-	}
-	if checkCtx.Err() != nil {
+	switch {
+	case checkCtx.Err() != nil || anyTimedOut:
 		status = StatusTimeout
+	case anyRuntimeErr:
+		status = StatusRuntimeError
+	case len(failed) > 0:
+		status = StatusFailed
 	}
 	var output string
 	if len(problems) > 0 {
@@ -143,6 +152,26 @@ func summarizeStdio(checkCtx context.Context, task *tasks.Task, outcomes []stdio
 		Total:       len(outcomes),
 		FailedTests: failed,
 		Output:      output,
+		FailedCases: cases,
+	}
+}
+
+// stdioTestStage формирует этап «тесты» по итоговому статусу stdio-прогона.
+func stdioTestStage(res *TestResult) StageResult {
+	stage := StageResult{Name: "test", Status: StageOK, Detail: fmt.Sprintf("%d/%d тестов", res.Passed, res.Total)}
+	if res.Status != StatusPassed {
+		stage.Status = StageFailed
+	}
+	return stage
+}
+
+func failedCase(index int, test tasks.StdioTest, outcome stdioOutcome) FailedCase {
+	return FailedCase{
+		Index:    index,
+		Name:     test.Name,
+		Input:    truncateOutput(test.Input, 2048),
+		Expected: truncateOutput(test.Output, 2048),
+		Actual:   truncateOutput(outcome.stdout, 2048),
 	}
 }
 

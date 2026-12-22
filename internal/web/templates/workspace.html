@@ -69,9 +69,14 @@
           <span id="result-tests"></span>
           <button id="result-close" class="btn btn-link result-close" type="button">Закрыть</button>
         </div>
+        <ul id="result-stages" class="stage-list"></ul>
         <pre id="result-output" class="output-pre"></pre>
+        <div id="failed-block" class="failed-block hidden">
+          <h3>Детали упавших тестов</h3>
+          <div id="failed-list"></div>
+        </div>
         <div id="lint-block" class="lint-block hidden">
-          <h3>Рекомендации по качеству кода (не влияют на зачёт)</h3>
+          <h3>Замечания линтера</h3>
           <ul id="lint-list"></ul>
         </div>
       </div>

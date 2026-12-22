@@ -33,6 +33,7 @@ func (r *DockerRunner) Check(ctx context.Context, task *tasks.Task, code string)
 }
 
 // checkFunctions проверяет решение через go test внутри контейнера.
+// Пайплайн: линтер → компиляция → тесты; при падении этапа следующие не запускаются.
 func (r *DockerRunner) checkFunctions(ctx context.Context, task *tasks.Task, code string) (*TestResult, error) {
 	dir, cleanup, err := prepareFunctionsWorkspace(task, code, r.opts.StudentLintPath)
 	if err != nil {
@@ -44,6 +45,24 @@ func (r *DockerRunner) checkFunctions(ctx context.Context, task *tasks.Task, cod
 	checkCtx, cancel := context.WithTimeout(ctx, r.opts.Timeout)
 	defer cancel()
 
+	var lintWarnings []LintWarning
+	if r.opts.StudentLintPath != "" {
+		lintWarnings = r.runLint(ctx, mount)
+	}
+	lintStage, blocked := lintStageResult(lintWarnings, r.opts.StudentLintBlocking)
+	stages := []StageResult{lintStage}
+	if blocked {
+		return &TestResult{
+			Status:       StatusLintFailed,
+			Output:       formatLintIssues(lintWarnings, "solution.go"),
+			LintWarnings: lintWarnings,
+			Stages:       stages,
+		}, nil
+	}
+
+	if err := writeFile(dir, "check.sh", functionsCheckScript()); err != nil {
+		return nil, err
+	}
 	args := []string{
 		"run", "--rm",
 		"--network", "none",
@@ -53,18 +72,33 @@ func (r *DockerRunner) checkFunctions(ctx context.Context, task *tasks.Task, cod
 		"-v", mount,
 		"-w", "/work",
 		r.opts.DockerImage,
-		"go", "test", "-json", "-timeout=5s", "./...",
+		"sh", "check.sh",
 	}
 	cmd := exec.CommandContext(checkCtx, "docker", args...) // #nosec G204 -- аргументы формируются из внутренних проверенных параметров.
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-
 	runErr := cmd.Run()
-	raw := append(stdout.Bytes(), stderr.Bytes()...)
-	passed, failed, logOut, compiled := parseGoTestJSON(raw)
+
+	testJSON, buildFailed, buildLog := parseFunctionsScriptOutput(stdout.String())
+	if buildFailed {
+		if buildLog == "" {
+			buildLog = stderr.String()
+		}
+		stages = append(stages, StageResult{Name: "compile", Status: StageFailed})
+		return &TestResult{
+			Status:       StatusCompileError,
+			Output:       truncateOutput(buildLog, 8192),
+			LintWarnings: lintWarnings,
+			Stages:       stages,
+		}, nil
+	}
+	stages = append(stages, StageResult{Name: "compile", Status: StageOK})
+
+	raw := append([]byte(testJSON), stderr.Bytes()...)
+	passed, failed, logOut, compiled, crashed := parseGoTestJSON(raw)
 	timedOut := checkCtx.Err() != nil || strings.Contains(logOut, "test timed out")
-	status := buildStatus(checkCtx, compiled, timedOut, failed)
+	status := buildStatus(checkCtx, compiled, timedOut, crashed, failed)
 
 	if runErr != nil && status == StatusPassed {
 		status = StatusFailed
@@ -76,22 +110,61 @@ func (r *DockerRunner) checkFunctions(ctx context.Context, task *tasks.Task, cod
 		return nil, fmt.Errorf("docker daemon unavailable: %s", logOut)
 	}
 
-	res := &TestResult{
-		Status:      status,
-		Passed:      passed,
-		Total:       passed + len(failed),
-		FailedTests: failed,
-		Output:      truncateOutput(logOut, 8192),
+	testStage := StageResult{Name: "test", Status: StageOK, Detail: fmt.Sprintf("%d/%d тестов", passed, passed+len(failed))}
+	if status != StatusPassed {
+		testStage.Status = StageFailed
 	}
+	stages = append(stages, testStage)
 
-	if compiled && !timedOut && r.opts.StudentLintPath != "" {
-		res.LintWarnings = r.runLint(ctx, mount)
+	return &TestResult{
+		Status:            status,
+		Passed:            passed,
+		Total:             passed + len(failed),
+		FailedTests:       failed,
+		Output:            truncateOutput(logOut, 8192),
+		LintWarnings:      lintWarnings,
+		Stages:            stages,
+		FailedTestSources: extractTestSources(task.TestFile, failed),
+	}, nil
+}
+
+// functionsCheckScript собирает решение и запускает go test, печатая
+// машиночитаемый маркер при ошибке компиляции.
+func functionsCheckScript() string {
+	return `#!/bin/sh
+set -u
+if ! go build ./... 2> build.err; then
+  echo __BUILD_FAILED__
+  cat build.err
+  exit 0
+fi
+go test -json -timeout=5s ./...
+`
+}
+
+// parseFunctionsScriptOutput отделяет маркер ошибки компиляции от JSON-потока go test.
+func parseFunctionsScriptOutput(scriptOut string) (testJSON string, buildFailed bool, buildLog string) {
+	lines := strings.Split(scriptOut, "\n")
+	var testBuf strings.Builder
+	buildLines := false
+	for _, line := range lines {
+		switch {
+		case line == "__BUILD_FAILED__":
+			buildFailed = true
+			buildLines = true
+		case buildLines:
+			buildLog += line + "\n"
+		default:
+			testBuf.WriteString(line)
+			testBuf.WriteByte('\n')
+		}
 	}
-	return res, nil
+	return testBuf.String(), buildFailed, buildLog
 }
 
 // checkStdio собирает программу студента в контейнере и прогоняет её
 // по тестам «вход/вывод» с помощью сгенерированного shell-скрипта.
+// Пайплайн: линтер → компиляция → прогон по тестам.
 func (r *DockerRunner) checkStdio(ctx context.Context, task *tasks.Task, code string) (*TestResult, error) {
 	dir, cleanup, err := prepareStdioWorkspace(task, code, r.opts.StudentLintPath)
 	if err != nil {
@@ -99,12 +172,28 @@ func (r *DockerRunner) checkStdio(ctx context.Context, task *tasks.Task, code st
 	}
 	defer cleanup()
 
-	if err := writeFile(dir, "check.sh", stdioCheckScript(testTimeLimitMs(task))); err != nil {
-		return nil, err
-	}
 	mount := filepath.ToSlash(dir) + ":/work"
 	checkCtx, cancel := context.WithTimeout(ctx, r.opts.Timeout)
 	defer cancel()
+
+	var lintWarnings []LintWarning
+	if r.opts.StudentLintPath != "" {
+		lintWarnings = r.runLint(ctx, mount)
+	}
+	lintStage, blocked := lintStageResult(lintWarnings, r.opts.StudentLintBlocking)
+	stages := []StageResult{lintStage}
+	if blocked {
+		return &TestResult{
+			Status:       StatusLintFailed,
+			Output:       formatLintIssues(lintWarnings, "main.go"),
+			LintWarnings: lintWarnings,
+			Stages:       stages,
+		}, nil
+	}
+
+	if err := writeFile(dir, "check.sh", stdioCheckScript(testTimeLimitMs(task))); err != nil {
+		return nil, err
+	}
 
 	args := []string{
 		"run", "--rm",
@@ -128,19 +217,22 @@ func (r *DockerRunner) checkStdio(ctx context.Context, task *tasks.Task, code st
 		if buildLog == "" {
 			buildLog = stderr.String()
 		}
+		stages = append(stages, StageResult{Name: "compile", Status: StageFailed})
 		return &TestResult{
-			Status: StatusCompileError,
-			Output: truncateOutput(buildLog, 8192),
+			Status:       StatusCompileError,
+			Output:       truncateOutput(buildLog, 8192),
+			LintWarnings: lintWarnings,
+			Stages:       stages,
 		}, nil
 	}
+	stages = append(stages, StageResult{Name: "compile", Status: StageOK})
 	if runErr != nil && checkCtx.Err() == nil {
 		return nil, fmt.Errorf("docker stdio check failed: %s", truncateOutput(stderr.String(), 512))
 	}
 	res := summarizeStdio(checkCtx, task, outcomes)
-
-	if res.Status != StatusCompileError && checkCtx.Err() == nil && r.opts.StudentLintPath != "" {
-		res.LintWarnings = r.runLint(ctx, mount)
-	}
+	res.LintWarnings = lintWarnings
+	stages = append(stages, stdioTestStage(res))
+	res.Stages = stages
 	return res, nil
 }
 

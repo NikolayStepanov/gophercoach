@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"gophercoach/internal/tasks"
 )
@@ -110,17 +111,46 @@ func release(sem chan struct{}) {
 	<-sem
 }
 
-func buildStatus(ctx context.Context, compiled, timedOut bool, failed []string) Status {
+func buildStatus(ctx context.Context, compiled, timedOut, crashed bool, failed []string) Status {
 	switch {
 	case ctx.Err() != nil || timedOut:
 		return StatusTimeout
 	case !compiled:
 		return StatusCompileError
+	case crashed:
+		return StatusRuntimeError
 	case len(failed) > 0:
 		return StatusFailed
 	default:
 		return StatusPassed
 	}
+}
+
+// lintStageResult решает, блокируют ли замечания линтера пайплайн.
+// Ошибки typecheck (код не компилируется) не блокируют: их покажет этап компиляции.
+func lintStageResult(warnings []LintWarning, blocking bool) (StageResult, bool) {
+	for _, w := range warnings {
+		if w.Linter == "typecheck" {
+			return StageResult{Name: "lint", Status: StageOK, Detail: "код не компилируется — ошибки покажет этап компиляции"}, false
+		}
+	}
+	switch {
+	case len(warnings) == 0:
+		return StageResult{Name: "lint", Status: StageOK}, false
+	case !blocking:
+		return StageResult{Name: "lint", Status: StageOK, Detail: fmt.Sprintf("%d замечаний (не блокируют проверку)", len(warnings))}, false
+	default:
+		return StageResult{Name: "lint", Status: StageFailed, Detail: fmt.Sprintf("%d замечаний", len(warnings))}, true
+	}
+}
+
+// formatLintIssues формирует текстовый список замечаний для показа студенту.
+func formatLintIssues(warnings []LintWarning, file string) string {
+	lines := make([]string, 0, len(warnings))
+	for _, w := range warnings {
+		lines = append(lines, fmt.Sprintf("%s:%d:%d: %s (%s)", file, w.Line, w.Column, w.Message, w.Linter))
+	}
+	return truncateOutput(strings.Join(lines, "\n"), 8192)
 }
 
 // dispatchCheck выполняет общую часть проверки решения: ограничение

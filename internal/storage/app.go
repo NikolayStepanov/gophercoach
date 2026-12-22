@@ -15,16 +15,27 @@ import (
 
 // Attempt — одна попытка отправки решения студентом.
 type Attempt struct {
-	ID           int64                `json:"id"`
-	StudentCode  string               `json:"student_code"`
-	TaskID       string               `json:"task_id"`
-	Code         string               `json:"code"`
-	Status       runner.Status        `json:"status"`
-	PassedTests  int                  `json:"passed_tests"`
-	TotalTests   int                  `json:"total_tests"`
-	Output       string               `json:"output,omitempty"`
-	LintWarnings []runner.LintWarning `json:"lint_warnings,omitempty"`
-	CreatedAt    time.Time            `json:"created_at"`
+	ID           int64                 `json:"id"`
+	StudentCode  string                `json:"student_code"`
+	TaskID       string                `json:"task_id"`
+	Code         string                `json:"code"`
+	Status       runner.Status         `json:"status"`
+	PassedTests  int                   `json:"passed_tests"`
+	TotalTests   int                   `json:"total_tests"`
+	Output       string                `json:"output,omitempty"`
+	LintWarnings []runner.LintWarning  `json:"lint_warnings,omitempty"`
+	Details      runner.AttemptDetails `json:"details,omitzero"`
+	CreatedAt    time.Time             `json:"created_at"`
+}
+
+// AttemptUpdate — финальные данные попытки после завершения проверки.
+type AttemptUpdate struct {
+	Status       runner.Status
+	PassedTests  int
+	TotalTests   int
+	Output       string
+	LintWarnings []runner.LintWarning
+	Details      runner.AttemptDetails
 }
 
 // ChatMessage — сообщение студента или ответ агента в истории диалога.
@@ -136,6 +147,34 @@ func migrateApp(db *sql.DB) error {
 			return fmt.Errorf("migrate app db: %w", err)
 		}
 	}
+	if err := addColumnIfMissing(db, "attempts", "details", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return fmt.Errorf("migrate app db: %w", err)
+	}
+	return nil
+}
+
+// addColumnIfMissing добавляет колонку в таблицу, если её ещё нет.
+func addColumnIfMissing(db *sql.DB, table, column, ddl string) error {
+	rows, err := db.Query(`SELECT name FROM pragma_table_info(?)`, table)
+	if err != nil {
+		return fmt.Errorf("inspect table %s: %w", table, err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return fmt.Errorf("scan table %s columns: %w", table, err)
+		}
+		if name == column {
+			return nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate table %s columns: %w", table, err)
+	}
+	if _, err := db.Exec(fmt.Sprintf(`ALTER TABLE %s ADD COLUMN %s %s`, table, column, ddl)); err != nil {
+		return fmt.Errorf("add column %s.%s: %w", table, column, err)
+	}
 	return nil
 }
 
@@ -192,10 +231,37 @@ func (s *Store) CreateAttempt(ctx context.Context, a *Attempt) (int64, error) {
 	return id, nil
 }
 
+// UpdateAttempt записывает финальный результат проверки попытки.
+func (s *Store) UpdateAttempt(ctx context.Context, id int64, u *AttemptUpdate) error {
+	lintJSON, err := json.Marshal(u.LintWarnings)
+	if err != nil {
+		return fmt.Errorf("marshal lint warnings: %w", err)
+	}
+	if string(lintJSON) == "null" {
+		lintJSON = []byte("[]")
+	}
+	detailsJSON, err := json.Marshal(u.Details)
+	if err != nil {
+		return fmt.Errorf("marshal attempt details: %w", err)
+	}
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE attempts
+		SET status = ?, passed_tests = ?, total_tests = ?, output = ?, lint_warnings = ?, details = ?
+		WHERE id = ?`,
+		string(u.Status), u.PassedTests, u.TotalTests, u.Output, string(lintJSON), string(detailsJSON), id)
+	if err != nil {
+		return fmt.Errorf("update attempt: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // LatestAttempt возвращает последнюю попытку студента по лабораторной.
 func (s *Store) LatestAttempt(ctx context.Context, studentCode, taskID string) (*Attempt, error) {
 	row := s.db.QueryRowContext(ctx, `
-		SELECT id, student_code, lab_id, code, status, passed_tests, total_tests, output, lint_warnings, created_at
+		SELECT id, student_code, lab_id, code, status, passed_tests, total_tests, output, lint_warnings, details, created_at
 		FROM attempts WHERE student_code = ? AND lab_id = ? ORDER BY id DESC LIMIT 1`, studentCode, taskID)
 	a, err := scanAttempt(row)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -207,7 +273,7 @@ func (s *Store) LatestAttempt(ctx context.Context, studentCode, taskID string) (
 // ListAttempts возвращает все попытки студента в хронологическом порядке.
 func (s *Store) ListAttempts(ctx context.Context, studentCode, taskID string) ([]*Attempt, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, student_code, lab_id, code, status, passed_tests, total_tests, output, lint_warnings, created_at
+		SELECT id, student_code, lab_id, code, status, passed_tests, total_tests, output, lint_warnings, details, created_at
 		FROM attempts WHERE student_code = ? AND lab_id = ? ORDER BY id ASC`, studentCode, taskID)
 	if err != nil {
 		return nil, fmt.Errorf("list attempts: %w", err)
@@ -234,14 +300,19 @@ type rowScanner interface {
 
 func scanAttempt(row rowScanner) (*Attempt, error) {
 	var a Attempt
-	var lintJSON string
-	err := row.Scan(&a.ID, &a.StudentCode, &a.TaskID, &a.Code, &a.Status, &a.PassedTests, &a.TotalTests, &a.Output, &lintJSON, &a.CreatedAt)
+	var lintJSON, detailsJSON string
+	err := row.Scan(&a.ID, &a.StudentCode, &a.TaskID, &a.Code, &a.Status, &a.PassedTests, &a.TotalTests, &a.Output, &lintJSON, &detailsJSON, &a.CreatedAt)
 	if err != nil {
 		return nil, fmt.Errorf("scan attempt: %w", err)
 	}
 	if lintJSON != "" && lintJSON != "null" {
 		if err := json.Unmarshal([]byte(lintJSON), &a.LintWarnings); err != nil {
 			return nil, fmt.Errorf("unmarshal lint warnings: %w", err)
+		}
+	}
+	if detailsJSON != "" && detailsJSON != "null" {
+		if err := json.Unmarshal([]byte(detailsJSON), &a.Details); err != nil {
+			return nil, fmt.Errorf("unmarshal attempt details: %w", err)
 		}
 	}
 	return &a, nil

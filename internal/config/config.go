@@ -25,6 +25,10 @@ type Config struct {
 	MaxConcurrent   int
 	CheckTimeout    time.Duration
 	StudentLintPath string
+	// StudentLintBlocking: линтер останавливает пайплайн до исправления замечаний (вердикт LF).
+	StudentLintBlocking bool
+	// SecurityCheck: задел под этап анализа безопасности; сейчас поддерживается только "ast".
+	SecurityCheck string
 
 	DBPath       string
 	MaxBotDBPath string
@@ -75,6 +79,8 @@ func Load() (*Config, error) {
 		MaxConcurrent:       getEnvInt("MAX_CONCURRENT_CHECKS", 2),
 		CheckTimeout:        time.Duration(getEnvInt("CHECK_TIMEOUT_SEC", 30)) * time.Second,
 		StudentLintPath:     getEnv("STUDENT_LINT_PATH", "configs/student_golangci.yml"),
+		StudentLintBlocking: getEnvBool("STUDENT_LINT_BLOCKING", true),
+		SecurityCheck:       getEnv("SECURITY_CHECK", "ast"),
 		DBPath:              getEnv("DB_PATH", "data/gophercoach.db"),
 		MaxBotDBPath:        getEnv("MAXBOT_DB_PATH", "data/maxbot.db"),
 		ResultsDir:          getEnv("RESULTS_DIR", "results"),
@@ -125,6 +131,9 @@ func (c *Config) ValidateServer() error {
 	if c.SessionSecret == "" || c.TeacherToken == "" || c.InternalAPIToken == "" {
 		return fmt.Errorf("SESSION_SECRET, TEACHER_TOKEN and INTERNAL_API_TOKEN must be set")
 	}
+	if c.SecurityCheck != "ast" {
+		return fmt.Errorf("unsupported SECURITY_CHECK %q (supported: ast)", c.SecurityCheck)
+	}
 	return nil
 }
 
@@ -159,4 +168,16 @@ func getEnvInt(key string, fallback int) int {
 		return fallback
 	}
 	return n
+}
+
+func getEnvBool(key string, fallback bool) bool {
+	v := os.Getenv(key)
+	if v == "" {
+		return fallback
+	}
+	parsed, err := strconv.ParseBool(v)
+	if err != nil {
+		return fallback
+	}
+	return parsed
 }

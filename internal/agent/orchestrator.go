@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
+	"time"
 
 	"gophercoach/internal/llm"
 	"gophercoach/internal/privacy"
@@ -17,6 +19,9 @@ import (
 // MaxChatMessageLen ограничивает длину одного сообщения студента в чате.
 const MaxChatMessageLen = 8000
 
+// defaultSubmitTimeout ограничивает общее время фоновой проверки посылки с ответом агента.
+const defaultSubmitTimeout = 5 * time.Minute
+
 // Orchestrator маршрутизирует запросы студента между проверкой кода и учебными агентами.
 type Orchestrator struct {
 	store          *storage.Store
@@ -24,6 +29,7 @@ type Orchestrator struct {
 	registry       *tasks.Registry
 	guard          *Guardrail
 	onReportUpdate func(ctx context.Context, studentCode, taskID string)
+	submitMu       sync.Map // map[string]*sync.Mutex — сериализация посылок одного студента по одной задаче
 }
 
 // ChatResponse — ответ оркестратора на сообщение в чате.
@@ -33,13 +39,10 @@ type ChatResponse struct {
 	State     *storage.DialogState `json:"state"`
 }
 
-// SubmitResponse — результат проверки кода и сопровождающий ответ агента.
+// SubmitResponse — подтверждение приёма посылки; проверка завершается в фоновом режиме.
 type SubmitResponse struct {
-	AttemptID int64                `json:"attempt_id"`
-	Result    *runner.TestResult   `json:"result"`
-	Reply     string               `json:"reply"`
-	AgentRole string               `json:"agent_role"`
-	State     *storage.DialogState `json:"state"`
+	AttemptID int64         `json:"attempt_id"`
+	Status    runner.Status `json:"status"`
 }
 
 // NewOrchestrator собирает оркестратор с общим фильтром утечек и колбэком обновления отчёта.
@@ -182,7 +185,9 @@ func (o *Orchestrator) routeHint(
 	return reply, "hint", nil
 }
 
-// HandleSubmit проверяет код через runner, сохраняет попытку и возвращает подсказку или контрольный вопрос.
+// HandleSubmit принимает посылку, создаёт попытку со статусом checking и запускает
+// проверку в фоне: пайплайн раннера, затем подсказку или контрольный вопрос.
+// Результат появляется в истории попыток и чате; фронтенд забирает его поллингом /state.
 func (o *Orchestrator) HandleSubmit(ctx context.Context, client llm.Client, studentCode, taskID, code string) (*SubmitResponse, error) {
 	if strings.TrimSpace(code) == "" {
 		return nil, errors.New("код решения не должен быть пустым")
@@ -198,28 +203,64 @@ func (o *Orchestrator) HandleSubmit(ctx context.Context, client llm.Client, stud
 		return nil, fmt.Errorf("ensure student: %w", err)
 	}
 
-	res, err := o.runner.Check(ctx, task, code)
-	if err != nil {
-		return nil, fmt.Errorf("run check: %w", err)
-	}
-
 	attemptID, err := o.store.CreateAttempt(ctx, &storage.Attempt{
-		StudentCode:  studentCode,
-		TaskID:       taskID,
-		Code:         code,
-		Status:       res.Status,
-		PassedTests:  res.Passed,
-		TotalTests:   res.Total,
-		Output:       res.Output,
-		LintWarnings: res.LintWarnings,
+		StudentCode: studentCode,
+		TaskID:      taskID,
+		Code:        code,
+		Status:      runner.StatusChecking,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create attempt: %w", err)
 	}
 
+	go o.finishSubmit(client, studentCode, taskID, code, attemptID)
+
+	return &SubmitResponse{AttemptID: attemptID, Status: runner.StatusChecking}, nil
+}
+
+// finishSubmit догоняет посылку: пайплайн проверки, обновление попытки и ответ агента.
+// Посылки одного студента по одной задаче сериализуются, чтобы не разъезжалось состояние диалога.
+func (o *Orchestrator) finishSubmit(client llm.Client, studentCode, taskID, code string, attemptID int64) {
+	key := studentCode + "\x00" + taskID
+	mu, _ := o.submitMu.LoadOrStore(key, &sync.Mutex{})
+	lock := mu.(*sync.Mutex)
+	lock.Lock()
+	defer lock.Unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), defaultSubmitTimeout)
+	defer cancel()
+
+	task, err := o.registry.Get(taskID)
+	if err != nil {
+		slog.Error("submit: task disappeared", "task_id", taskID, "error", err)
+		return
+	}
+
+	res, err := o.runner.Check(ctx, task, code)
+	if err != nil {
+		slog.Error("submit: check failed", "task_id", taskID, "attempt_id", attemptID, "error", err)
+		res = &runner.TestResult{
+			Status: runner.StatusInternalError,
+			Output: "Внутренняя ошибка проверки. Отправьте решение ещё раз; если повторится — сообщите преподавателю.",
+		}
+	}
+
+	if updErr := o.store.UpdateAttempt(ctx, attemptID, &storage.AttemptUpdate{
+		Status:       res.Status,
+		PassedTests:  res.Passed,
+		TotalTests:   res.Total,
+		Output:       res.Output,
+		LintWarnings: res.LintWarnings,
+		Details:      res.Details(),
+	}); updErr != nil {
+		slog.Error("submit: update attempt failed", "attempt_id", attemptID, "error", updErr)
+		return
+	}
+
 	state, err := o.store.GetDialogState(ctx, studentCode, taskID)
 	if err != nil {
-		return nil, fmt.Errorf("get dialog state: %w", err)
+		slog.Error("submit: get dialog state failed", "student_code", studentCode, "task_id", taskID, "error", err)
+		return
 	}
 	state.PendingComprehension = false
 
@@ -235,26 +276,20 @@ func (o *Orchestrator) HandleSubmit(ctx context.Context, client llm.Client, stud
 		slog.Warn("llm feedback failed after code check", "task_id", taskID, "status", res.Status, "error", err)
 		agentRole = "orchestrator"
 		reply = fmt.Sprintf(
-			"Проверка кода завершена: статус **%s**, пройдено %d из %d тестов. Результат сохранён в истории.\n\nНе удалось получить ответ ИИ-агента: сервис модели недоступен или отклонил API-ключ. Попробуйте написать в чат позже или войти заново с другим ключом.",
-			res.Status, res.Passed, res.Total,
+			"Проверка кода завершена: вердикт **%s — %s**, пройдено %d из %d тестов. Результат сохранён в истории.\n\nНе удалось получить ответ ИИ-агента: сервис модели недоступен или отклонил API-ключ. Попробуйте написать в чат позже или войти заново с другим ключом.",
+			runner.VerdictCode(res.Status), runner.VerdictLabel(res.Status), res.Passed, res.Total,
 		)
 	}
 
 	if err := o.store.SaveDialogState(ctx, state); err != nil {
-		return nil, fmt.Errorf("save dialog state: %w", err)
+		slog.Error("submit: save dialog state failed", "student_code", studentCode, "task_id", taskID, "error", err)
+		return
 	}
 	if err := o.saveAssistant(ctx, studentCode, taskID, attemptID, agentRole, reply); err != nil {
-		return nil, err
+		slog.Error("submit: save assistant message failed", "student_code", studentCode, "task_id", taskID, "error", err)
+		return
 	}
 	o.notifyReport(ctx, studentCode, taskID)
-
-	return &SubmitResponse{
-		AttemptID: attemptID,
-		Result:    res,
-		Reply:     reply,
-		AgentRole: agentRole,
-		State:     state,
-	}, nil
 }
 
 func (o *Orchestrator) buildPassedReply(

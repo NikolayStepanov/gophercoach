@@ -150,22 +150,51 @@ func readFixture(t *testing.T, name string) string {
 	return string(b)
 }
 
-func passLab(t *testing.T, env *e2eEnv) {
+func submitAndWait(t *testing.T, env *e2eEnv, code string, wantStatus runner.Status) {
 	t.Helper()
-	resp := postJSON(t, env.client, env.appURL+"/api/v1/tasks/gradient_descent/submit", map[string]string{"code": readFixture(t, "wrong_sign.go")})
+	resp := postJSON(t, env.client, env.appURL+"/api/v1/tasks/gradient_descent/submit", map[string]string{"code": code})
 	var subResp agent.SubmitResponse
 	decodeBody(t, resp, &subResp)
-	if subResp.Result.Status != runner.StatusFailed {
-		t.Fatalf("expected failed, got %+v", subResp.Result)
+	if subResp.Status != runner.StatusChecking {
+		t.Fatalf("expected checking status, got %+v", subResp)
 	}
-
-	resp = postJSON(t, env.client, env.appURL+"/api/v1/tasks/gradient_descent/submit", map[string]string{"code": readFixture(t, "correct.go")})
-	decodeBody(t, resp, &subResp)
-	if subResp.Result.Status != runner.StatusPassed || !subResp.State.PendingComprehension {
-		t.Fatalf("expected passed, got %+v", subResp)
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		time.Sleep(100 * time.Millisecond)
+		stateResp, err := env.client.Get(env.appURL + "/api/v1/tasks/gradient_descent/state")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var st struct {
+			Attempts []storage.Attempt `json:"attempts"`
+		}
+		raw, err := io.ReadAll(stateResp.Body)
+		_ = stateResp.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(raw, &st); err != nil {
+			t.Fatal(err)
+		}
+		for _, a := range st.Attempts {
+			if a.ID != subResp.AttemptID || a.Status == runner.StatusChecking {
+				continue
+			}
+			if a.Status != wantStatus {
+				t.Fatalf("attempt %d: expected status %s, got %+v", a.ID, wantStatus, a)
+			}
+			return
+		}
 	}
+	t.Fatalf("attempt %d did not finish in time", subResp.AttemptID)
+}
 
-	resp = postJSON(t, env.client, env.appURL+"/api/v1/tasks/gradient_descent/chat", map[string]string{"message": "Градиент вычитают, чтобы уменьшить ошибку."})
+func passLab(t *testing.T, env *e2eEnv) {
+	t.Helper()
+	submitAndWait(t, env, readFixture(t, "wrong_sign.go"), runner.StatusFailed)
+	submitAndWait(t, env, readFixture(t, "correct.go"), runner.StatusPassed)
+
+	resp := postJSON(t, env.client, env.appURL+"/api/v1/tasks/gradient_descent/chat", map[string]string{"message": "Градиент вычитают, чтобы уменьшить ошибку."})
 	var chatResp agent.ChatResponse
 	decodeBody(t, resp, &chatResp)
 	if chatResp.AgentRole != "comprehension" || chatResp.State.PendingComprehension {
@@ -253,7 +282,7 @@ func TestStudentLabFlow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("report not generated: %v", err)
 	}
-	if !strings.Contains(string(reportRaw), "Пройдена (`passed`)") || !strings.Contains(string(reportRaw), "func TrainLinearRegression") {
+	if !strings.Contains(string(reportRaw), "OK — Зачтено") || !strings.Contains(string(reportRaw), "func TrainLinearRegression") {
 		t.Fatalf("unexpected report content:\n%s", string(reportRaw))
 	}
 }
@@ -308,6 +337,16 @@ func TestTeacherGradingAndInternalSummary(t *testing.T) {
 	}
 	if !strings.Contains(string(reportRaw), "**Оценка:** 5") || !strings.Contains(string(reportRaw), "Отличная работа") {
 		t.Fatalf("grade not written to report:\n%s", string(reportRaw))
+	}
+
+	cardResp, err := env.client.Get(env.appURL + "/teacher?student=" + code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cardRaw, _ := io.ReadAll(cardResp.Body)
+	_ = cardResp.Body.Close()
+	if !strings.Contains(string(cardRaw), "WA · Неверный ответ") || !strings.Contains(string(cardRaw), "OK · Зачтено") {
+		t.Fatalf("teacher student card missing attempt verdicts:\n%s", string(cardRaw))
 	}
 }
 

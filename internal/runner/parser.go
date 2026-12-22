@@ -14,7 +14,9 @@ type testEvent struct {
 	Output  string  `json:"Output"`
 }
 
-func parseGoTestJSON(raw []byte) (passed int, failed []string, output string, compiled bool) {
+// parseGoTestJSON разбирает поток событий `go test -json` и дополнительно
+// сообщает, компилировался ли тестовый бинарник и аварийно ли он завершился.
+func parseGoTestJSON(raw []byte) (passed int, failed []string, output string, compiled, crashed bool) {
 	compiled = true
 	var logBuf strings.Builder
 	seen := make(map[string]bool)
@@ -54,7 +56,9 @@ func parseGoTestJSON(raw []byte) (passed int, failed []string, output string, co
 			logBuf.WriteString(ev.Output)
 		}
 	}
-	return passed, failed, logBuf.String(), compiled
+	logOut := logBuf.String()
+	crashed = strings.Contains(logOut, "panic:") || strings.Contains(logOut, "fatal error:")
+	return passed, failed, logOut, compiled, crashed
 }
 
 type lintReport struct {

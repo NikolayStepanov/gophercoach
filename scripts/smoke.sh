@@ -79,6 +79,45 @@ json_check() {
   "$PYTHON" -c "$1" "$2"
 }
 
+# submit_and_wait <jar> <task_id> <json_payload> — печатает финальную попытку после поллинга /state.
+submit_and_wait() {
+  local jar="$1" task="$2" payload="$3"
+  local resp attempt_id state attempt status
+  resp="$(curl -fsS -b "$jar" -H 'Content-Type: application/json' -d "$payload" "$SERVER_URL/api/v1/tasks/$task/submit")"
+  attempt_id="$("$PYTHON" -c 'import json,sys; print(json.loads(sys.argv[1])["attempt_id"])' "$resp")"
+  for _ in $(seq 1 90); do
+    state="$(curl -fsS -b "$jar" "$SERVER_URL/api/v1/tasks/$task/state")"
+    attempt="$("$PYTHON" -c '
+import json,sys
+for a in json.loads(sys.argv[1]).get("attempts", []):
+    if a["id"] == int(sys.argv[2]):
+        print(json.dumps(a))
+        break
+' "$state" "$attempt_id")"
+    if [ -n "$attempt" ]; then
+      status="$("$PYTHON" -c 'import json,sys; print(json.loads(sys.argv[1])["status"])' "$attempt")"
+      if [ "$status" != "checking" ]; then
+        printf '%s' "$attempt"
+        return 0
+      fi
+    fi
+    sleep 1
+  done
+  echo "timeout waiting for attempt $attempt_id" >&2
+  return 1
+}
+
+# has_agent_reply <jar> <task_id> <attempt_id> — проверяет, что агент ответил на попытку.
+has_agent_reply() {
+  local state
+  state="$(curl -fsS -b "$1" "$SERVER_URL/api/v1/tasks/$2/state")"
+  STATE="$state" ATTEMPT="$3" "$PYTHON" -c '
+import json,os
+d = json.loads(os.environ["STATE"])
+assert any(m["role"] == "assistant" and m.get("attempt_id") == int(os.environ["ATTEMPT"]) for m in d["messages"]), "no assistant reply for attempt"
+'
+}
+
 echo "==> Smoke testing $SERVER_URL (dir: $DEV_DIR)"
 
 health="$(curl -fsS "$SERVER_URL/healthz")"
@@ -123,14 +162,19 @@ json_check 'import json,sys; d=json.loads(sys.argv[1]); h=d.get("reply_html","")
 step "POST /chat returns safe rendered reply_html"
 
 wrong_code="$("$PYTHON" -c 'import json,sys; print(json.dumps({"code": open(sys.argv[1], encoding="utf-8").read()}))' "$ROOT_DIR/testdata/gradient_descent/wrong_sign.go")"
-sub_wrong="$(curl -fsS -b "$STUDENT_JAR" -H 'Content-Type: application/json' -d "$wrong_code" "$SERVER_URL/api/v1/tasks/gradient_descent/submit")"
-json_check 'import json,sys; d=json.loads(sys.argv[1]); assert d["result"]["status"] == "failed", d["result"]["status"]; assert d["reply_html"]' "$sub_wrong"
-step "Submit wrong_sign.go -> failed with agent feedback"
+sub_wrong="$(submit_and_wait "$STUDENT_JAR" gradient_descent "$wrong_code")"
+json_check 'import json,sys; a=json.loads(sys.argv[1]); assert a["status"] == "failed", a; assert a["details"]["failed_test_sources"], a' "$sub_wrong"
+has_agent_reply "$STUDENT_JAR" gradient_descent "$("$PYTHON" -c 'import json,sys; print(json.loads(sys.argv[1])["id"])' "$sub_wrong")"
+step "Submit wrong_sign.go -> WA with failed test sources and agent feedback"
 
 correct_code="$("$PYTHON" -c 'import json,sys; print(json.dumps({"code": open(sys.argv[1], encoding="utf-8").read()}))' "$ROOT_DIR/testdata/gradient_descent/correct.go")"
-sub_ok="$(curl -fsS -b "$STUDENT_JAR" -H 'Content-Type: application/json' -d "$correct_code" "$SERVER_URL/api/v1/tasks/gradient_descent/submit")"
-json_check 'import json,sys; d=json.loads(sys.argv[1]); assert d["result"]["status"] == "passed", d["result"]["status"]; assert d["state"]["pending_comprehension"] is True' "$sub_ok"
-step "Submit correct.go -> passed and comprehension question pending"
+sub_ok="$(submit_and_wait "$STUDENT_JAR" gradient_descent "$correct_code")"
+json_check 'import json,sys; a=json.loads(sys.argv[1]); assert a["status"] == "passed", a' "$sub_ok"
+attempt_id="$("$PYTHON" -c 'import json,sys; print(json.loads(sys.argv[1])["id"])' "$sub_ok")"
+has_agent_reply "$STUDENT_JAR" gradient_descent "$attempt_id"
+state="$(curl -fsS -b "$STUDENT_JAR" "$SERVER_URL/api/v1/tasks/gradient_descent/state")"
+json_check 'import json,sys; d=json.loads(sys.argv[1]); assert d["state"]["pending_comprehension"] is True, d["state"]' "$state"
+step "Submit correct.go -> OK and comprehension question pending"
 
 summary="$(curl -fsS -H "X-Internal-Token: $INTERNAL_API_TOKEN" "$SERVER_URL/api/v1/internal/students/$STUDENT_CODE/summary")"
 json_check 'import json,sys; d=json.loads(sys.argv[1]); assert d["status"] == "passed" and d["attempts"] == 2, d' "$summary"
@@ -148,21 +192,19 @@ func Reverse(nums []int) []int {
 
 func main() {}
 """}))')"
-train_ok="$(curl -fsS -b "$STUDENT_JAR" -H 'Content-Type: application/json' -d "$training_code" "$SERVER_URL/api/v1/tasks/reverse_slice/submit")"
-json_check 'import json,sys; d=json.loads(sys.argv[1]); assert d["result"]["status"] == "passed", d["result"]["status"]' "$train_ok"
+train_ok="$(submit_and_wait "$STUDENT_JAR" reverse_slice "$training_code")"
+json_check 'import json,sys; a=json.loads(sys.argv[1]); assert a["status"] == "passed", a' "$train_ok"
 step "Training task reverse_slice -> passed"
 
-stdio_ok="$(curl -fsS -b "$STUDENT_JAR" -H 'Content-Type: application/json' \
-  -d "$("$PYTHON" -c 'import json,sys; print(json.dumps({"code": open(sys.argv[1], encoding="utf-8").read()}))' "$ROOT_DIR/testdata/tasks/two_sum/reference.go")" \
-  "$SERVER_URL/api/v1/tasks/two_sum/submit")"
-json_check 'import json,sys; d=json.loads(sys.argv[1]); assert d["result"]["status"] == "passed", d["result"]' "$stdio_ok"
+stdio_ok="$(submit_and_wait "$STUDENT_JAR" two_sum \
+  "$("$PYTHON" -c 'import json,sys; print(json.dumps({"code": open(sys.argv[1], encoding="utf-8").read()}))' "$ROOT_DIR/testdata/tasks/two_sum/reference.go")")"
+json_check 'import json,sys; a=json.loads(sys.argv[1]); assert a["status"] == "passed" and a["passed_tests"] == 3, a' "$stdio_ok"
 step "Stdio task two_sum (correct) -> passed"
 
-stdio_wrong="$(curl -fsS -b "$STUDENT_JAR" -H 'Content-Type: application/json' \
-  -d '{"code":"package main\n\nimport \"fmt\"\n\nfunc main() { fmt.Println(\"NO\") }\n"}' \
-  "$SERVER_URL/api/v1/tasks/two_sum/submit")"
-json_check 'import json,sys; d=json.loads(sys.argv[1]); assert d["result"]["status"] == "failed" and d["result"]["passed"] < d["result"]["total"], d["result"]' "$stdio_wrong"
-step "Stdio task two_sum (wrong) -> failed"
+stdio_wrong="$(submit_and_wait "$STUDENT_JAR" two_sum \
+  '{"code":"package main\n\nimport \"fmt\"\n\nfunc main() { fmt.Println(\"NO\") }\n"}')"
+json_check 'import json,sys; a=json.loads(sys.argv[1]); assert a["status"] == "failed" and a["passed_tests"] < a["total_tests"], a; assert a["details"]["failed_cases"], a' "$stdio_wrong"
+step "Stdio task two_sum (wrong) -> WA with failed cases"
 
 code="$(curl -s -o /dev/null -w '%{http_code}' -d 'token=wrong-token' "$SERVER_URL/teacher/login")"
 [ "$code" = "403" ]
@@ -184,7 +226,8 @@ curl -fsS -b "$TEACHER_JAR" "$SERVER_URL/teacher?student=$STUDENT_CODE" > "$WORK
 import sys
 html = open(sys.argv[1], encoding="utf-8").read()
 assert sys.argv[2] in html
-assert "passed" in html
+assert "Зачтено" in html
+assert "WA · Неверный ответ" in html, "attempt verdict badge missing"
 PY
 step "Teacher student card shows attempts"
 
@@ -194,7 +237,7 @@ code="$(curl -s -o /dev/null -w '%{http_code}' -b "$TEACHER_JAR" \
 [ "$code" = "303" ]
 report_file="$RESULTS_DIR/$STUDENT_CODE/gradient_descent/report.md"
 [ -f "$report_file" ]
-grep -q "passed" "$report_file"
+grep -q "Зачтено" "$report_file"
 grep -q "Smoke test" "$report_file"
 step "Grade saved and report.md generated"
 

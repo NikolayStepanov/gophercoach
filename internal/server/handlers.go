@@ -356,11 +356,7 @@ func (s *Server) handleSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"attempt_id": resp.AttemptID,
-		"result":     resp.Result,
-		"reply":      resp.Reply,
-		"reply_html": s.renderMarkdown(resp.Reply),
-		"agent_role": resp.AgentRole,
-		"state":      resp.State,
+		"status":     string(resp.Status),
 	})
 }
 

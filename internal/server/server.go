@@ -15,6 +15,7 @@ import (
 	"gophercoach/internal/config"
 	"gophercoach/internal/llm"
 	"gophercoach/internal/report"
+	"gophercoach/internal/runner"
 	"gophercoach/internal/storage"
 	"gophercoach/internal/tasks"
 	"gophercoach/internal/web"
@@ -41,7 +42,10 @@ func New(
 	cfg *config.Config, store *storage.Store, orch *agent.Orchestrator, registry *tasks.Registry,
 	llmFactory *llm.SessionFactory, reports *report.Generator, verifier CodeVerifier,
 ) (*Server, error) {
-	tmpl, err := template.ParseFS(web.FS, "templates/*.html")
+	tmpl, err := template.New("gophercoach").Funcs(template.FuncMap{
+		"verdictCode":  templateVerdictCode,
+		"verdictLabel": templateVerdictLabel,
+	}).ParseFS(web.FS, "templates/*.html")
 	if err != nil {
 		return nil, fmt.Errorf("parse templates: %w", err)
 	}
@@ -137,4 +141,31 @@ func clientIP(r *http.Request) string {
 		return r.RemoteAddr
 	}
 	return host
+}
+
+// statusString приводит значение статуса из шаблона (string или runner.Status) к строке.
+func statusString(v any) string {
+	switch s := v.(type) {
+	case runner.Status:
+		return string(s)
+	case string:
+		return s
+	default:
+		return fmt.Sprint(v)
+	}
+}
+
+// templateVerdictCode/Label — адаптеры вердиктов для шаблонов; not_started — состояние сводки, а не вердикт раннера.
+func templateVerdictCode(v any) string {
+	if statusString(v) == "not_started" {
+		return "—"
+	}
+	return runner.VerdictCode(runner.Status(statusString(v)))
+}
+
+func templateVerdictLabel(v any) string {
+	if statusString(v) == "not_started" {
+		return "Не начата"
+	}
+	return runner.VerdictLabel(runner.Status(statusString(v)))
 }

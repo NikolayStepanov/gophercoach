@@ -13,14 +13,30 @@ import (
 	"gophercoach/internal/tasks"
 )
 
+// forbiddenImports запрещает точные пакеты с системным эффектом.
 var forbiddenImports = map[string]bool{
 	"os/exec":   true,
-	"net":       true,
-	"net/http":  true,
 	"syscall":   true,
 	"unsafe":    true,
 	"plugin":    true,
 	"os/signal": true,
+	"C":         true, // cgo
+}
+
+// forbiddenImportPrefixes запрещает сетевые пакеты по префиксу пути:
+// net/* напрямую, а crypto/tls — потому что у него есть tls.Dial (сеть без импорта net).
+var forbiddenImportPrefixes = []string{"net", "crypto/tls"}
+
+func isForbiddenImport(path string) bool {
+	if forbiddenImports[path] {
+		return true
+	}
+	for _, prefix := range forbiddenImportPrefixes {
+		if path == prefix || strings.HasPrefix(path, prefix+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 // Validate проверяет размер, пакет, импорты и режимные требования до компиляции.
@@ -47,7 +63,7 @@ func Validate(code string, task *tasks.Task) error {
 		if err != nil {
 			continue
 		}
-		if forbiddenImports[path] {
+		if isForbiddenImport(path) {
 			return fmt.Errorf("импорт пакета %q запрещён в учебном решении", path)
 		}
 	}

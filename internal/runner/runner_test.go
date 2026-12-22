@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -250,5 +251,167 @@ func TestValidateMarksChoice(t *testing.T) {
 	suboptimal := "1 1\n" // остаётся единственная единица — минимум 1 < оптимума 2
 	if err := validateMarksChoice(input, suboptimal); err == nil {
 		t.Fatal("suboptimal choice must be rejected")
+	}
+}
+
+func TestForbiddenImportBypasses(t *testing.T) {
+	lab := testTask(t, "gradient_descent")
+	r, err := New("local", Options{Timeout: 5 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"net", "net/http", "net/smtp", "net/rpc", "crypto/tls", "C"} {
+		t.Run(path, func(t *testing.T) {
+			code := "package main\n\nimport (\n\t\"fmt\"\n\t_ \"" + path + "\"\n)\n\nfunc main() { fmt.Println() }\n"
+			res, err := r.Check(context.Background(), lab, code)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Status != StatusRejected {
+				t.Fatalf("import %s: status = %s, want rejected; output: %s", path, res.Status, res.Output)
+			}
+		})
+	}
+}
+
+func TestAllowedImports(t *testing.T) {
+	for _, path := range []string{"fmt", "os", "strings", "sort", "crypto"} {
+		if isForbiddenImport(path) {
+			t.Fatalf("import %s must not be forbidden", path)
+		}
+	}
+}
+
+func TestLintStageBlocksPipeline(t *testing.T) {
+	lab := testTask(t, "gradient_descent")
+	r, err := New("local", Options{
+		Timeout:             20 * time.Second,
+		StudentLintPath:     filepath.Join("..", "..", "configs", "student_golangci.yml"),
+		StudentLintBlocking: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := r.Check(context.Background(), lab, readFixture(t, "lint_issues.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Status != StatusLintFailed {
+		t.Fatalf("status = %s, want lint_failed; output:\n%s", res.Status, res.Output)
+	}
+	if len(res.Stages) != 1 || res.Stages[0].Name != "lint" || res.Stages[0].Status != StageFailed {
+		t.Fatalf("pipeline must stop after lint stage, stages: %+v", res.Stages)
+	}
+	if len(res.LintWarnings) == 0 {
+		t.Fatal("lint_failed result must carry warnings")
+	}
+
+	// Ошибки компиляции (typecheck у линтера) не маскируются вердиктом LF:
+	// пайплайн доходит до этапа компиляции и показывает CE.
+	res, err = r.Check(context.Background(), lab, readFixture(t, "compile_error.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Status != StatusCompileError {
+		t.Fatalf("status = %s, want compile_error; output:\n%s", res.Status, res.Output)
+	}
+	if len(res.Stages) != 2 || res.Stages[1].Name != "compile" || res.Stages[1].Status != StageFailed {
+		t.Fatalf("expected failed compile stage, stages: %+v", res.Stages)
+	}
+}
+
+func TestFailedTestSourcesAttached(t *testing.T) {
+	lab := testTask(t, "gradient_descent")
+	r, err := New("local", Options{Timeout: 20 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := r.Check(context.Background(), lab, readFixture(t, "wrong_sign.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Status != StatusFailed || len(res.FailedTests) == 0 {
+		t.Fatalf("expected failed with failed tests, got %+v", res)
+	}
+	if len(res.FailedTestSources) == 0 {
+		t.Fatal("sources of failed tests must be attached")
+	}
+	for _, src := range res.FailedTestSources {
+		if !strings.Contains(src.Source, "func "+src.Name+"(") {
+			t.Fatalf("source for %s does not contain its declaration: %s", src.Name, src.Source)
+		}
+	}
+}
+
+func TestStdioVerdictsAndFailedCases(t *testing.T) {
+	task := testTask(t, "two_sum")
+	r, err := New("local", Options{Timeout: 20 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wrong := "package main\n\nimport \"fmt\"\n\nfunc main() { fmt.Println(\"NO\") }\n"
+	res, err := r.Check(context.Background(), task, wrong)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Status != StatusFailed || len(res.FailedCases) != 2 {
+		t.Fatalf("expected failed with 2 cases, got status=%s cases=%+v", res.Status, res.FailedCases)
+	}
+	for _, c := range res.FailedCases {
+		if c.Input == "" || c.Expected == "" || c.Actual == "" {
+			t.Fatalf("case must carry input/expected/actual: %+v", c)
+		}
+	}
+
+	panicProg := "package main\n\nfunc main() { panic(\"boom\") }\n"
+	res, err = r.Check(context.Background(), task, panicProg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Status != StatusRuntimeError {
+		t.Fatalf("panic program: status = %s, want runtime_error; output:\n%s", res.Status, res.Output)
+	}
+
+	loop := "package main\n\nfunc main() { for {} }\n"
+	res, err = r.Check(context.Background(), task, loop)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Status != StatusTimeout {
+		t.Fatalf("infinite loop: status = %s, want timeout", res.Status)
+	}
+}
+
+func TestParseGoTestJSONDetectsCrash(t *testing.T) {
+	raw := `{"Action":"run","Test":"TestX"}
+{"Action":"output","Test":"TestX","Output":"panic: boom\n"}
+{"Action":"fail","Test":"TestX"}
+{"Action":"output","Output":"FAIL\tstudent\t0.1s\n"}
+`
+	passed, failed, _, compiled, crashed := parseGoTestJSON([]byte(raw))
+	if compiled != true || crashed != true || passed != 0 || len(failed) != 1 {
+		t.Fatalf("passed=%d failed=%v compiled=%v crashed=%v", passed, failed, compiled, crashed)
+	}
+}
+
+func TestExtractTestSourcesSkipsPassed(t *testing.T) {
+	testFile := `package main
+
+import "testing"
+
+func TestOne(t *testing.T) {}
+
+func TestTwo(t *testing.T) {
+	t.Fatal("nope")
+}
+`
+	sources := extractTestSources(testFile, []string{"TestTwo/sub"})
+	if len(sources) != 1 || sources[0].Name != "TestTwo" {
+		t.Fatalf("subtest names must resolve to top-level func: %+v", sources)
+	}
+	if extractTestSources(testFile, nil) != nil {
+		t.Fatal("nil names must yield nil")
 	}
 }

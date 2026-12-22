@@ -34,6 +34,7 @@ func (r *LocalRunner) Check(ctx context.Context, task *tasks.Task, code string) 
 }
 
 // checkFunctions проверяет решение через go test с автотестами задания.
+// Пайплайн: линтер → компиляция → тесты; при падении этапа следующие не запускаются.
 func (r *LocalRunner) checkFunctions(ctx context.Context, task *tasks.Task, code string) (*TestResult, error) {
 	dir, cleanup, err := prepareFunctionsWorkspace(task, code, r.opts.StudentLintPath)
 	if err != nil {
@@ -44,6 +45,37 @@ func (r *LocalRunner) checkFunctions(ctx context.Context, task *tasks.Task, code
 	checkCtx, cancel := context.WithTimeout(ctx, r.opts.Timeout)
 	defer cancel()
 
+	var lintWarnings []LintWarning
+	if r.opts.StudentLintPath != "" {
+		lintWarnings = r.runLint(checkCtx, dir)
+	}
+	lintStage, blocked := lintStageResult(lintWarnings, r.opts.StudentLintBlocking)
+	stages := []StageResult{lintStage}
+	if blocked {
+		return &TestResult{
+			Status:       StatusLintFailed,
+			Output:       formatLintIssues(lintWarnings, "solution.go"),
+			LintWarnings: lintWarnings,
+			Stages:       stages,
+		}, nil
+	}
+
+	compile := exec.CommandContext(checkCtx, "go", "build", "./...")
+	compile.Dir = dir
+	compile.Env = sanitizedEnv()
+	var compileErr bytes.Buffer
+	compile.Stderr = &compileErr
+	if err := compile.Run(); err != nil {
+		stages = append(stages, StageResult{Name: "compile", Status: StageFailed})
+		return &TestResult{
+			Status:       StatusCompileError,
+			Output:       truncateOutput(compileErr.String(), 8192),
+			LintWarnings: lintWarnings,
+			Stages:       stages,
+		}, nil
+	}
+	stages = append(stages, StageResult{Name: "compile", Status: StageOK})
+
 	cmd := exec.CommandContext(checkCtx, "go", "test", "-json", "-timeout=5s", "./...")
 	cmd.Dir = dir
 	cmd.Env = sanitizedEnv()
@@ -53,9 +85,9 @@ func (r *LocalRunner) checkFunctions(ctx context.Context, task *tasks.Task, code
 
 	runErr := cmd.Run()
 	raw := append(stdout.Bytes(), stderr.Bytes()...)
-	passed, failed, logOut, compiled := parseGoTestJSON(raw)
+	passed, failed, logOut, compiled, crashed := parseGoTestJSON(raw)
 	timedOut := checkCtx.Err() != nil || strings.Contains(logOut, "test timed out")
-	status := buildStatus(checkCtx, compiled, timedOut, failed)
+	status := buildStatus(checkCtx, compiled, timedOut, crashed, failed)
 
 	if runErr != nil && status == StatusPassed {
 		status = StatusFailed
@@ -64,21 +96,32 @@ func (r *LocalRunner) checkFunctions(ctx context.Context, task *tasks.Task, code
 		}
 	}
 
-	res := &TestResult{
-		Status:      status,
-		Passed:      passed,
-		Total:       passed + len(failed),
-		FailedTests: failed,
-		Output:      truncateOutput(logOut, 8192),
+	testStage := StageResult{Name: "test", Status: StageOK}
+	if !compiled {
+		testStage = StageResult{Name: "test", Status: StageFailed, Detail: "не удалось собрать тесты"}
+	} else if status == StatusPassed {
+		testStage.Detail = fmt.Sprintf("%d/%d тестов", passed, passed+len(failed))
+	} else {
+		testStage.Status = StageFailed
+		testStage.Detail = fmt.Sprintf("%d/%d тестов", passed, passed+len(failed))
 	}
+	stages = append(stages, testStage)
 
-	if compiled && !timedOut && r.opts.StudentLintPath != "" {
-		res.LintWarnings = r.runLint(ctx, dir)
+	res := &TestResult{
+		Status:            status,
+		Passed:            passed,
+		Total:             passed + len(failed),
+		FailedTests:       failed,
+		Output:            truncateOutput(logOut, 8192),
+		LintWarnings:      lintWarnings,
+		Stages:            stages,
+		FailedTestSources: extractTestSources(task.TestFile, failed),
 	}
 	return res, nil
 }
 
 // checkStdio собирает программу студента и прогоняет её по тестам «вход/вывод».
+// Пайплайн: линтер → компиляция → прогон по тестам.
 func (r *LocalRunner) checkStdio(ctx context.Context, task *tasks.Task, code string) (*TestResult, error) {
 	dir, cleanup, err := prepareStdioWorkspace(task, code, r.opts.StudentLintPath)
 	if err != nil {
@@ -88,6 +131,21 @@ func (r *LocalRunner) checkStdio(ctx context.Context, task *tasks.Task, code str
 
 	checkCtx, cancel := context.WithTimeout(ctx, r.opts.Timeout)
 	defer cancel()
+
+	var lintWarnings []LintWarning
+	if r.opts.StudentLintPath != "" {
+		lintWarnings = r.runLint(checkCtx, dir)
+	}
+	lintStage, blocked := lintStageResult(lintWarnings, r.opts.StudentLintBlocking)
+	stages := []StageResult{lintStage}
+	if blocked {
+		return &TestResult{
+			Status:       StatusLintFailed,
+			Output:       formatLintIssues(lintWarnings, "main.go"),
+			LintWarnings: lintWarnings,
+			Stages:       stages,
+		}, nil
+	}
 
 	binName := "bin"
 	if runtime.GOOS == "windows" {
@@ -99,21 +157,24 @@ func (r *LocalRunner) checkStdio(ctx context.Context, task *tasks.Task, code str
 	var buildErr bytes.Buffer
 	build.Stderr = &buildErr
 	if err := build.Run(); err != nil {
+		stages = append(stages, StageResult{Name: "compile", Status: StageFailed})
 		return &TestResult{
-			Status: StatusCompileError,
-			Output: truncateOutput(buildErr.String(), 8192),
+			Status:       StatusCompileError,
+			Output:       truncateOutput(buildErr.String(), 8192),
+			LintWarnings: lintWarnings,
+			Stages:       stages,
 		}, nil
 	}
+	stages = append(stages, StageResult{Name: "compile", Status: StageOK})
 
 	outcomes := make([]stdioOutcome, len(task.StdioTests))
 	for i, test := range task.StdioTests {
 		outcomes[i] = r.runStdioTest(checkCtx, dir, binName, task, test)
 	}
 	res := summarizeStdio(checkCtx, task, outcomes)
-
-	if res.Status != StatusCompileError && checkCtx.Err() == nil && r.opts.StudentLintPath != "" {
-		res.LintWarnings = r.runLint(ctx, dir)
-	}
+	res.LintWarnings = lintWarnings
+	stages = append(stages, stdioTestStage(res))
+	res.Stages = stages
 	return res, nil
 }
 

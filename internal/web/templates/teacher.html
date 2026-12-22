@@ -52,7 +52,7 @@
           {{range .Students}}
           <tr>
             <td><code>{{.StudentCode}}</code></td>
-            <td><span class="status-badge status-{{.Status}}">{{.Status}}</span></td>
+            <td><span class="status-badge status-{{.Status}}">{{verdictCode .Status}} · {{verdictLabel .Status}}</span></td>
             <td>{{.Attempts}}</td>
             <td>{{.PassedTests}} / {{.TotalTests}}</td>
             <td>{{if .Grade}}{{.Grade}}{{else}}—{{end}}</td>
@@ -91,7 +91,7 @@
       {{range .Attempts}}
       <details class="attempt-card">
         <summary>
-          Попытка #{{.ID}} — <span class="status-badge status-{{.Status}}">{{.Status}}</span>
+          Попытка #{{.ID}} — <span class="status-badge status-{{.Status}}">{{verdictCode .Status}} · {{verdictLabel .Status}}</span>
           ({{.PassedTests}}/{{.TotalTests}} тестов, {{.CreatedAt.Format "2006-01-02 15:04:05"}})
         </summary>
         <pre><code class="language-go">{{.Code}}</code></pre>

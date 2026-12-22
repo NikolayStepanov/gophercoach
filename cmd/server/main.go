@@ -52,9 +52,10 @@ func run() error {
 	}
 
 	r, err := runner.New(cfg.RunnerMode, runner.Options{
-		Timeout:         cfg.CheckTimeout,
-		MaxConcurrent:   cfg.MaxConcurrent,
-		StudentLintPath: cfg.StudentLintPath,
+		Timeout:             cfg.CheckTimeout,
+		MaxConcurrent:       cfg.MaxConcurrent,
+		StudentLintPath:     cfg.StudentLintPath,
+		StudentLintBlocking: cfg.StudentLintBlocking,
 	})
 	if err != nil {
 		return fmt.Errorf("init runner: %w", err)
