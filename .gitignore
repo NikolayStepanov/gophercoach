@@ -40,3 +40,4 @@ materials/training/**/reference.go
 
 # Локальный серверный каталог заданий (TASKS_DIR)
 tasks-data/
+__pycache__/
