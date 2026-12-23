@@ -84,7 +84,10 @@ func readCode(t *testing.T, name string) string {
 	return string(b)
 }
 
-// waitAttempt дожидается финального статуса попытки и возвращает её из хранилища.
+// waitAttempt дожидается завершения всего пайплайна посылки: финального статуса
+// попытки и сохранённого ответа агента на неё. Ответ агента сохраняется после
+// обновления состояния диалога, поэтому его наличие гарантирует, что состояние
+// диалога (HintLevel, ConsecutiveFailures и т.д.) уже персистентно.
 func waitAttempt(t *testing.T, store *storage.Store, code string, attemptID int64) *storage.Attempt {
 	t.Helper()
 	deadline := time.Now().Add(30 * time.Second)
@@ -94,11 +97,8 @@ func waitAttempt(t *testing.T, store *storage.Store, code string, attemptID int6
 			t.Fatal(err)
 		}
 		for _, a := range attempts {
-			if a.ID == attemptID {
-				if a.Status == runner.StatusChecking {
-					time.Sleep(50 * time.Millisecond)
-					continue
-				}
+			if a.ID == attemptID && a.Status != runner.StatusChecking {
+				waitAssistantMessage(t, store, code, attemptID)
 				return a
 			}
 		}
