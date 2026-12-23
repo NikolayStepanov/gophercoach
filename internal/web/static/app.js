@@ -259,6 +259,9 @@
     });
   }
 
+  // Сколько символов теста показывать в панели до замены на кнопку скачивания.
+  const CASE_DISPLAY_LIMIT = 2000;
+
   function renderFailedDetails(details) {
     const block = document.getElementById('failed-block');
     const list = document.getElementById('failed-list');
@@ -270,7 +273,7 @@
       return;
     }
     block.classList.remove('hidden');
-    sources.forEach((s) => {
+    sources.slice(0, 1).forEach((s) => {
       const det = document.createElement('details');
       det.className = 'failed-item';
       const summary = document.createElement('summary');
@@ -284,12 +287,13 @@
       list.appendChild(det);
       enhanceContent(det);
     });
-    cases.forEach((c) => {
+    cases.slice(0, 1).forEach((c) => {
       const det = document.createElement('details');
       det.className = 'failed-item';
       const summary = document.createElement('summary');
       summary.textContent = `Тест ${c.name}`;
       det.appendChild(summary);
+      let truncated = false;
       [
         ['Вход', c.input],
         ['Ожидаемый вывод', c.expected],
@@ -298,13 +302,55 @@
         const labelEl = document.createElement('div');
         labelEl.className = 'case-label';
         labelEl.textContent = label;
+        det.appendChild(labelEl);
         const pre = document.createElement('pre');
         pre.className = 'output-pre';
-        pre.textContent = text || '';
-        det.append(labelEl, pre);
+        let shown = text || '';
+        if (shown.length > CASE_DISPLAY_LIMIT) {
+          shown = shown.slice(0, CASE_DISPLAY_LIMIT);
+          truncated = true;
+        }
+        pre.textContent = shown;
+        det.appendChild(pre);
       });
+      if (truncated) {
+        const note = document.createElement('div');
+        note.className = 'case-label';
+        note.textContent = `Показаны первые ${CASE_DISPLAY_LIMIT} символов — полный тест можно скачать файлом.`;
+        det.appendChild(note);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn btn-link case-download';
+        btn.textContent = 'Скачать тест (.txt)';
+        btn.addEventListener('click', () => downloadFailedCase(c));
+        det.appendChild(btn);
+      }
       list.appendChild(det);
     });
+  }
+
+  function downloadFailedCase(c) {
+    const text = [
+      `Тест ${c.name}`,
+      '',
+      '=== Вход ===',
+      c.input || '',
+      '',
+      '=== Ожидаемый вывод ===',
+      c.expected || '',
+      '',
+      '=== Фактический вывод ===',
+      c.actual || '',
+    ].join('\n');
+    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${taskID}_test_${c.name}.txt`.replace(/[^\w.-]+/g, '_');
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
   }
 
   function showResult(attempt) {

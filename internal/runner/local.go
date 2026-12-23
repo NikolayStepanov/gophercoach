@@ -76,7 +76,7 @@ func (r *LocalRunner) checkFunctions(ctx context.Context, task *tasks.Task, code
 	}
 	stages = append(stages, StageResult{Name: "compile", Status: StageOK})
 
-	cmd := exec.CommandContext(checkCtx, "go", "test", "-json", "-timeout=5s", "./...")
+	cmd := exec.CommandContext(checkCtx, "go", "test", "-json", "-failfast", "-timeout=5s", "./...")
 	cmd.Dir = dir
 	cmd.Env = sanitizedEnv()
 	var stdout, stderr bytes.Buffer
@@ -86,6 +86,11 @@ func (r *LocalRunner) checkFunctions(ctx context.Context, task *tasks.Task, code
 	runErr := cmd.Run()
 	raw := append(stdout.Bytes(), stderr.Bytes()...)
 	passed, failed, logOut, compiled, crashed := parseGoTestJSON(raw)
+	failed = firstFailedTest(failed)
+	total := countTestFunctions(task.TestFile)
+	if total == 0 {
+		total = passed + len(failed)
+	}
 	timedOut := checkCtx.Err() != nil || strings.Contains(logOut, "test timed out")
 	status := buildStatus(checkCtx, compiled, timedOut, crashed, failed)
 
@@ -100,17 +105,17 @@ func (r *LocalRunner) checkFunctions(ctx context.Context, task *tasks.Task, code
 	if !compiled {
 		testStage = StageResult{Name: "test", Status: StageFailed, Detail: "не удалось собрать тесты"}
 	} else if status == StatusPassed {
-		testStage.Detail = fmt.Sprintf("%d/%d тестов", passed, passed+len(failed))
+		testStage.Detail = fmt.Sprintf("%d/%d тестов", passed, total)
 	} else {
 		testStage.Status = StageFailed
-		testStage.Detail = fmt.Sprintf("%d/%d тестов", passed, passed+len(failed))
+		testStage.Detail = fmt.Sprintf("%d/%d тестов", passed, total)
 	}
 	stages = append(stages, testStage)
 
 	res := &TestResult{
 		Status:            status,
 		Passed:            passed,
-		Total:             passed + len(failed),
+		Total:             total,
 		FailedTests:       failed,
 		Output:            truncateOutput(logOut, 8192),
 		LintWarnings:      lintWarnings,
@@ -167,9 +172,14 @@ func (r *LocalRunner) checkStdio(ctx context.Context, task *tasks.Task, code str
 	}
 	stages = append(stages, StageResult{Name: "compile", Status: StageOK})
 
-	outcomes := make([]stdioOutcome, len(task.StdioTests))
-	for i, test := range task.StdioTests {
-		outcomes[i] = r.runStdioTest(checkCtx, dir, binName, task, test)
+	// Прогон останавливается на первом упавшем тесте.
+	outcomes := make([]stdioOutcome, 0, len(task.StdioTests))
+	for _, test := range task.StdioTests {
+		outcome := r.runStdioTest(checkCtx, dir, binName, task, test)
+		outcomes = append(outcomes, outcome)
+		if _, bad := stdioFailureReason(task, test, outcome); bad {
+			break
+		}
 	}
 	res := summarizeStdio(checkCtx, task, outcomes)
 	res.LintWarnings = lintWarnings

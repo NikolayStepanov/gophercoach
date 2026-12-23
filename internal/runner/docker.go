@@ -97,6 +97,11 @@ func (r *DockerRunner) checkFunctions(ctx context.Context, task *tasks.Task, cod
 
 	raw := append([]byte(testJSON), stderr.Bytes()...)
 	passed, failed, logOut, compiled, crashed := parseGoTestJSON(raw)
+	failed = firstFailedTest(failed)
+	total := countTestFunctions(task.TestFile)
+	if total == 0 {
+		total = passed + len(failed)
+	}
 	timedOut := checkCtx.Err() != nil || strings.Contains(logOut, "test timed out")
 	status := buildStatus(checkCtx, compiled, timedOut, crashed, failed)
 
@@ -110,7 +115,7 @@ func (r *DockerRunner) checkFunctions(ctx context.Context, task *tasks.Task, cod
 		return nil, fmt.Errorf("docker daemon unavailable: %s", logOut)
 	}
 
-	testStage := StageResult{Name: "test", Status: StageOK, Detail: fmt.Sprintf("%d/%d тестов", passed, passed+len(failed))}
+	testStage := StageResult{Name: "test", Status: StageOK, Detail: fmt.Sprintf("%d/%d тестов", passed, total)}
 	if status != StatusPassed {
 		testStage.Status = StageFailed
 	}
@@ -119,7 +124,7 @@ func (r *DockerRunner) checkFunctions(ctx context.Context, task *tasks.Task, cod
 	return &TestResult{
 		Status:            status,
 		Passed:            passed,
-		Total:             passed + len(failed),
+		Total:             total,
 		FailedTests:       failed,
 		Output:            truncateOutput(logOut, 8192),
 		LintWarnings:      lintWarnings,
@@ -138,7 +143,7 @@ if ! go build ./... 2> build.err; then
   cat build.err
   exit 0
 fi
-go test -json -timeout=5s ./...
+go test -json -failfast -timeout=5s ./...
 `
 }
 
@@ -237,7 +242,10 @@ func (r *DockerRunner) checkStdio(ctx context.Context, task *tasks.Task, code st
 }
 
 // stdioCheckScript собирает программу и прогоняет тесты, печатая машиночитаемые
-// маркеры и сохраняя вывод каждого теста в файлы got_<N> / err_<N>.
+// маркеры и сохраняя вывод каждого теста в файлы got_<N> / err_<N>. Прогон
+// останавливается после первого ненулевого кода (RE/TL); WA (код 0 с неверным
+// выводом) в shell не отличить — сравнение с эталоном выполняется в Go, а
+// вердикт формируется строго по первому упавшему тесту.
 func stdioCheckScript(timeoutMs int) string {
 	secs := max((timeoutMs+999)/1000, 1)
 	return fmt.Sprintf(`#!/bin/sh
@@ -253,7 +261,11 @@ for input in tests/*; do
   esac
   name="${input#tests/}"
   timeout %d ./bin < "$input" > "got_${name}" 2> "err_${name}"
-  echo "__RESULT__${name} $?"
+  code=$?
+  echo "__RESULT__${name} $code"
+  if [ "$code" -ne 0 ]; then
+    break
+  fi
 done
 `, secs)
 }

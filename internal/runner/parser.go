@@ -43,12 +43,14 @@ func parseGoTestJSON(raw []byte) (passed int, failed []string, output string, co
 		}
 		switch ev.Action {
 		case "pass":
-			if !seen[ev.Test] {
+			// Считаются только верхнеуровневые тест-функции: сабтесты t.Run
+			// входят в вердикт родителя и не суммируются в счётчик.
+			if isTopLevelTest(ev.Test) && !seen[ev.Test] {
 				seen[ev.Test] = true
 				passed++
 			}
 		case "fail":
-			if !failedSet[ev.Test] {
+			if isTopLevelTest(ev.Test) && !failedSet[ev.Test] {
 				failedSet[ev.Test] = true
 				failed = append(failed, ev.Test)
 			}
@@ -59,6 +61,21 @@ func parseGoTestJSON(raw []byte) (passed int, failed []string, output string, co
 	logOut := logBuf.String()
 	crashed = strings.Contains(logOut, "panic:") || strings.Contains(logOut, "fatal error:")
 	return passed, failed, logOut, compiled, crashed
+}
+
+// isTopLevelTest отбирает события верхнеуровневых тест-функций TestXxx:
+// имена сабтестов содержат «/», примеры и бенчмарки префиксом не начинаются.
+func isTopLevelTest(name string) bool {
+	return strings.HasPrefix(name, "Test") && !strings.Contains(name, "/")
+}
+
+// firstFailedTest оставляет только первый упавший тест: прогон с -failfast
+// останавливается на нём, остальные упавшие студенту не показываются.
+func firstFailedTest(failed []string) []string {
+	if len(failed) <= 1 {
+		return failed
+	}
+	return failed[:1]
 }
 
 type lintReport struct {

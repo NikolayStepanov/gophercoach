@@ -182,8 +182,8 @@ func TestLocalRunnerStdio(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Status != StatusFailed || res.Passed != 1 || len(res.FailedTests) != 2 {
-		t.Fatalf("expected failed 1/3 with 2 failed tests, got status=%s %d/%d failed=%v",
+	if res.Status != StatusFailed || res.Passed != 0 || res.Total != 3 || len(res.FailedTests) != 1 {
+		t.Fatalf("expected failed 0/3 with 1 failed test, got status=%s %d/%d failed=%v",
 			res.Status, res.Passed, res.Total, res.FailedTests)
 	}
 	if res.Output == "" {
@@ -356,8 +356,8 @@ func TestStdioVerdictsAndFailedCases(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Status != StatusFailed || len(res.FailedCases) != 2 {
-		t.Fatalf("expected failed with 2 cases, got status=%s cases=%+v", res.Status, res.FailedCases)
+	if res.Status != StatusFailed || len(res.FailedCases) != 1 {
+		t.Fatalf("expected failed with 1 case, got status=%s cases=%+v", res.Status, res.FailedCases)
 	}
 	for _, c := range res.FailedCases {
 		if c.Input == "" || c.Expected == "" || c.Actual == "" {
@@ -393,6 +393,92 @@ func TestParseGoTestJSONDetectsCrash(t *testing.T) {
 	passed, failed, _, compiled, crashed := parseGoTestJSON([]byte(raw))
 	if compiled != true || crashed != true || passed != 0 || len(failed) != 1 {
 		t.Fatalf("passed=%d failed=%v compiled=%v crashed=%v", passed, failed, compiled, crashed)
+	}
+}
+
+func TestParseGoTestJSONIgnoresSubtests(t *testing.T) {
+	raw := `{"Action":"run","Test":"TestA"}
+{"Action":"run","Test":"TestA/sub_1"}
+{"Action":"pass","Test":"TestA/sub_1"}
+{"Action":"run","Test":"TestA/sub_2"}
+{"Action":"pass","Test":"TestA/sub_2"}
+{"Action":"pass","Test":"TestA"}
+{"Action":"run","Test":"TestB"}
+{"Action":"fail","Test":"TestB"}
+{"Action":"output","Output":"FAIL\tstudent\t0.1s\n"}
+`
+	passed, failed, _, compiled, crashed := parseGoTestJSON([]byte(raw))
+	if passed != 1 || len(failed) != 1 || failed[0] != "TestB" || !compiled || crashed {
+		t.Fatalf("passed=%d failed=%v compiled=%v crashed=%v", passed, failed, compiled, crashed)
+	}
+	if got := firstFailedTest([]string{"TestB", "TestC"}); len(got) != 1 || got[0] != "TestB" {
+		t.Fatalf("firstFailedTest = %v", got)
+	}
+}
+
+func TestCountTestFunctions(t *testing.T) {
+	testFile := `package main
+
+import "testing"
+
+func TestOne(t *testing.T) {}
+
+func TestTwo(t *testing.T) { t.Run("sub", func(t *testing.T) {}) }
+
+func helper(t *testing.T) {}
+`
+	if got := countTestFunctions(testFile); got != 2 {
+		t.Fatalf("countTestFunctions = %d, want 2", got)
+	}
+	if got := countTestFunctions("not a go file"); got != 0 {
+		t.Fatalf("countTestFunctions = %d, want 0", got)
+	}
+}
+
+func TestSummarizeStdioStopsAtFirstFailure(t *testing.T) {
+	task := &tasks.Task{
+		Meta: tasks.Meta{Mode: tasks.ModeStdio, TimeLimitMs: 500},
+		StdioTests: []tasks.StdioTest{
+			{Name: "1", Input: "a\n", Output: "a\n"},
+			{Name: "2", Input: "b\n", Output: "b\n"},
+			{Name: "3", Input: "c\n", Output: "c\n"},
+		},
+	}
+	// Тест 1 прошёл, тест 2 упал, тест 3 в результат не должен попасть.
+	outcomes := []stdioOutcome{
+		{stdout: "a\n"},
+		{stdout: "wrong\n"},
+		{stdout: "c\n"},
+	}
+	res := summarizeStdio(context.Background(), task, outcomes)
+	if res.Status != StatusFailed || res.Passed != 1 || res.Total != 3 {
+		t.Fatalf("status=%s passed=%d total=%d", res.Status, res.Passed, res.Total)
+	}
+	if len(res.FailedTests) != 1 || res.FailedTests[0] != "2" || len(res.FailedCases) != 1 {
+		t.Fatalf("failed=%v cases=%+v", res.FailedTests, res.FailedCases)
+	}
+}
+
+func TestSummarizeStdioTimeoutStopsRun(t *testing.T) {
+	task := &tasks.Task{
+		Meta: tasks.Meta{Mode: tasks.ModeStdio, TimeLimitMs: 500},
+		StdioTests: []tasks.StdioTest{
+			{Name: "1", Input: "a\n", Output: "a\n"},
+			{Name: "2"},
+			{Name: "3"},
+		},
+	}
+	outcomes := []stdioOutcome{
+		{stdout: "a\n"},
+		{timedOut: true},
+		{stdout: "c\n"},
+	}
+	res := summarizeStdio(context.Background(), task, outcomes)
+	if res.Status != StatusTimeout || res.Passed != 1 || res.Total != 3 {
+		t.Fatalf("status=%s passed=%d total=%d", res.Status, res.Passed, res.Total)
+	}
+	if len(res.FailedTests) != 1 || res.FailedTests[0] != "2" {
+		t.Fatalf("failed=%v", res.FailedTests)
 	}
 }
 

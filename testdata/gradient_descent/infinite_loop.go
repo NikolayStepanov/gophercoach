@@ -6,7 +6,15 @@ func TrainLinearRegression(X [][]float64, y []float64, lr float64, epochs int) (
 }
 
 func Predict(X [][]float64, w []float64, b float64) []float64 {
-	return make([]float64, len(X))
+	out := make([]float64, len(X))
+	for i := range X {
+		var sum float64
+		for j := range w {
+			sum += X[i][j] * w[j]
+		}
+		out[i] = sum + b
+	}
+	return out
 }
 
 func main() {}

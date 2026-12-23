@@ -100,47 +100,37 @@ func testTimeLimitMs(task *tasks.Task) int {
 }
 
 // summarizeStdio сводит исходы прогонов в структурированный результат проверки.
+// Тестирование останавливается на первом упавшем тесте: в результат попадает
+// только он, Passed — число тестов, прошедших до остановки, Total — размер
+// всего набора (outcomes может быть короче набора из-за досрочного останова).
 func summarizeStdio(checkCtx context.Context, task *tasks.Task, outcomes []stdioOutcome) *TestResult {
 	passed := 0
+	status := StatusPassed
 	var failed []string
 	var problems []string
 	var cases []FailedCase
-	anyTimedOut := false
-	anyRuntimeErr := false
 	for i, outcome := range outcomes {
 		test := task.StdioTests[i]
+		reason, bad := stdioFailureReason(task, test, outcome)
+		if !bad {
+			passed++
+			continue
+		}
 		switch {
 		case outcome.timedOut:
-			anyTimedOut = true
-			failed = append(failed, test.Name)
-			problems = append(problems, fmt.Sprintf("тест %s: превышен лимит времени (%d мс)", test.Name, testTimeLimitMs(task)))
+			status = StatusTimeout
 		case outcome.exitCode != 0:
-			anyRuntimeErr = true
-			failed = append(failed, test.Name)
-			reason := fmt.Sprintf("программа завершилась с кодом %d", outcome.exitCode)
-			if first := firstLine(outcome.stderr); first != "" {
-				reason += ": " + first
-			}
-			problems = append(problems, "тест "+test.Name+": "+reason)
-			cases = append(cases, failedCase(i, test, outcome))
+			status = StatusRuntimeError
 		default:
-			if err := compareStdio(task, test, outcome.stdout); err != nil {
-				failed = append(failed, test.Name)
-				problems = append(problems, fmt.Sprintf("тест %s: %v", test.Name, err))
-				cases = append(cases, failedCase(i, test, outcome))
-			} else {
-				passed++
-			}
+			status = StatusFailed
 		}
+		failed = append(failed, test.Name)
+		problems = append(problems, reason)
+		cases = append(cases, failedCase(i, test, outcome))
+		break
 	}
-	status := StatusPassed
-	switch {
-	case checkCtx.Err() != nil || anyTimedOut:
+	if checkCtx.Err() != nil {
 		status = StatusTimeout
-	case anyRuntimeErr:
-		status = StatusRuntimeError
-	case len(failed) > 0:
-		status = StatusFailed
 	}
 	var output string
 	if len(problems) > 0 {
@@ -149,10 +139,31 @@ func summarizeStdio(checkCtx context.Context, task *tasks.Task, outcomes []stdio
 	return &TestResult{
 		Status:      status,
 		Passed:      passed,
-		Total:       len(outcomes),
+		Total:       len(task.StdioTests),
 		FailedTests: failed,
 		Output:      output,
 		FailedCases: cases,
+	}
+}
+
+// stdioFailureReason оценивает исход прогона одного теста stdin/stdout:
+// возвращает текстовую причину и флаг падения. Сравнение вывода выполняется
+// только для программ, завершившихся с нулевым кодом.
+func stdioFailureReason(task *tasks.Task, test tasks.StdioTest, outcome stdioOutcome) (string, bool) {
+	switch {
+	case outcome.timedOut:
+		return fmt.Sprintf("тест %s: превышен лимит времени (%d мс)", test.Name, testTimeLimitMs(task)), true
+	case outcome.exitCode != 0:
+		reason := fmt.Sprintf("программа завершилась с кодом %d", outcome.exitCode)
+		if first := firstLine(outcome.stderr); first != "" {
+			reason += ": " + first
+		}
+		return "тест " + test.Name + ": " + reason, true
+	default:
+		if err := compareStdio(task, test, outcome.stdout); err != nil {
+			return fmt.Sprintf("тест %s: %v", test.Name, err), true
+		}
+		return "", false
 	}
 }
 
@@ -165,13 +176,17 @@ func stdioTestStage(res *TestResult) StageResult {
 	return stage
 }
 
+// failedCaseLimit — предел хранения полей упавшего теста: данных хватает
+// для скачивания студентом, а объём записи о попытке остаётся разумным.
+const failedCaseLimit = 64 * 1024
+
 func failedCase(index int, test tasks.StdioTest, outcome stdioOutcome) FailedCase {
 	return FailedCase{
 		Index:    index,
 		Name:     test.Name,
-		Input:    truncateOutput(test.Input, 2048),
-		Expected: truncateOutput(test.Output, 2048),
-		Actual:   truncateOutput(outcome.stdout, 2048),
+		Input:    truncateOutput(test.Input, failedCaseLimit),
+		Expected: truncateOutput(test.Output, failedCaseLimit),
+		Actual:   truncateOutput(outcome.stdout, failedCaseLimit),
 	}
 }
 

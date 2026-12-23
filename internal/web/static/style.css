@@ -192,6 +192,7 @@ body.lab-page {
 .failed-item summary { cursor: pointer; }
 .failed-item pre { max-height: 320px; overflow: auto; }
 .case-label { font-size: 0.8rem; color: var(--muted); margin-top: 0.25rem; }
+.case-download { margin: 0.25rem 0 0.5rem; }
 .output-pre { max-height: 160px; overflow: auto; background: #0f172a; color: #e2e8f0; padding: 0.6rem; border-radius: 4px; font-size: 12px; white-space: pre-wrap; }
 .lint-block h3 { margin: 0.5rem 0 0.25rem; font-size: 0.9rem; color: var(--amber); }
 .lint-block ul { margin: 0; padding-left: 1.25rem; font-size: 0.85rem; }
