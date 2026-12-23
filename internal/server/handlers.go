@@ -5,8 +5,10 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -573,4 +575,71 @@ func (s *Server) isTeacher(r *http.Request) bool {
 		return subtle.ConstantTimeCompare([]byte(token), []byte(s.cfg.TeacherToken)) == 1
 	}
 	return false
+}
+
+// handleFailedTestPart отдаёт для скачивания сырое содержимое упавшего stdio-теста:
+// part = input (файл tests/N) или part = expected (файл tests/N.a). Данные берутся
+// из реестра заданий, а не из урезанной записи попытки, поэтому файл полный.
+func (s *Server) handleFailedTestPart(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "Некорректный идентификатор попытки")
+		return
+	}
+	attempt, err := s.store.GetAttempt(r.Context(), id)
+	if errors.Is(err, storage.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "Попытка не найдена")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Ошибка загрузки попытки")
+		return
+	}
+	student, ok := s.currentStudent(r)
+	if (!ok || student != attempt.StudentCode) && !s.isTeacher(r) {
+		writeError(w, http.StatusUnauthorized, "Нет доступа к этой попытке")
+		return
+	}
+	part := r.PathValue("part")
+	if part != "input" && part != "expected" {
+		writeError(w, http.StatusNotFound, "Неизвестная часть теста")
+		return
+	}
+	if len(attempt.Details.FailedCases) == 0 {
+		writeError(w, http.StatusNotFound, "У попытки нет сохранённого упавшего теста")
+		return
+	}
+	task, err := s.registry.Get(attempt.TaskID)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "Задание не найдено")
+		return
+	}
+	name := attempt.Details.FailedCases[0].Name
+	for _, test := range task.StdioTests {
+		if test.Name != name {
+			continue
+		}
+		body, filename := test.Input, sanitizeFilename(name)+".txt"
+		if part == "expected" {
+			body, filename = test.Output, sanitizeFilename(name)+".a.txt"
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
+		_, _ = io.WriteString(w, body)
+		return
+	}
+	writeError(w, http.StatusNotFound, "Тест не найден в задании")
+}
+
+// sanitizeFilename оставляет в имени файла только безопасные символы.
+func sanitizeFilename(name string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9',
+			r == '.', r == '-', r == '_':
+			return r
+		default:
+			return '_'
+		}
+	}, name)
 }

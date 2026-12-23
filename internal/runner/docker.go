@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -307,11 +308,22 @@ func parseStdioScriptOutput(dir string, task *tasks.Task, scriptOut string) (out
 	return outcomes, buildFailed, buildLog
 }
 
+// workspaceFileLimit ограничивает объём читаемого вывода теста — страховка от
+// программ, печатающих без ограничения. Маркер обрезки в строку не добавляется:
+// stdout сравнивается с эталоном, лишний текст сломал бы вердикт.
+const workspaceFileLimit = 64 * 1024 * 1024
+
 func readWorkspaceFile(dir, name string) string {
-	b, err := os.ReadFile(filepath.Join(dir, name)) // #nosec G304 -- имя формируется из проверенных данных задания.
+	return readWorkspaceFileLimit(dir, name, workspaceFileLimit)
+}
+
+func readWorkspaceFileLimit(dir, name string, limit int64) string {
+	f, err := os.Open(filepath.Join(dir, name)) // #nosec G304 -- имя формируется из проверенных данных задания.
 	if err != nil {
 		return ""
 	}
+	defer func() { _ = f.Close() }()
+	b, _ := io.ReadAll(io.LimitReader(f, limit))
 	return string(b)
 }
 

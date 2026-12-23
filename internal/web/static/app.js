@@ -262,7 +262,8 @@
   // Сколько символов теста показывать в панели до замены на кнопку скачивания.
   const CASE_DISPLAY_LIMIT = 2000;
 
-  function renderFailedDetails(details) {
+  function renderFailedDetails(attempt) {
+    const details = attempt.details;
     const block = document.getElementById('failed-block');
     const list = document.getElementById('failed-list');
     list.innerHTML = '';
@@ -293,64 +294,51 @@
       const summary = document.createElement('summary');
       summary.textContent = `Тест ${c.name}`;
       det.appendChild(summary);
-      let truncated = false;
       [
-        ['Вход', c.input],
-        ['Ожидаемый вывод', c.expected],
-        ['Фактический вывод', c.actual],
-      ].forEach(([label, text]) => {
+        ['Вход', c.input, 'input'],
+        ['Ожидаемый вывод', c.expected, 'expected'],
+        ['Фактический вывод', c.actual, ''],
+      ].forEach(([label, text, part]) => {
         const labelEl = document.createElement('div');
         labelEl.className = 'case-label';
         labelEl.textContent = label;
         det.appendChild(labelEl);
+        const shown = text || '';
+        if (!shown) {
+          const empty = document.createElement('div');
+          empty.className = 'case-empty';
+          empty.textContent = '(пусто)';
+          det.appendChild(empty);
+          return;
+        }
+        if (shown.length > CASE_DISPLAY_LIMIT) {
+          const note = document.createElement('div');
+          note.className = 'case-empty';
+          note.textContent = part
+            ? 'вывод большой — скачайте файл ниже'
+            : 'вывод большой — прогоните тест локально, чтобы увидеть его целиком';
+          det.appendChild(note);
+          return;
+        }
         const pre = document.createElement('pre');
         pre.className = 'output-pre';
-        let shown = text || '';
-        if (shown.length > CASE_DISPLAY_LIMIT) {
-          shown = shown.slice(0, CASE_DISPLAY_LIMIT);
-          truncated = true;
-        }
         pre.textContent = shown;
         det.appendChild(pre);
       });
-      if (truncated) {
-        const note = document.createElement('div');
-        note.className = 'case-label';
-        note.textContent = `Показаны первые ${CASE_DISPLAY_LIMIT} символов — полный тест можно скачать файлом.`;
-        det.appendChild(note);
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'btn btn-link case-download';
-        btn.textContent = 'Скачать тест (.txt)';
-        btn.addEventListener('click', () => downloadFailedCase(c));
-        det.appendChild(btn);
-      }
+      // Полные вход и эталон отдаёт сервер (сырые файлы теста, без обрезок);
+      // ссылки появляются только когда часть не поместилась inline.
+      ['input', 'expected'].forEach((part) => {
+        const field = part === 'input' ? c.input : c.expected;
+        if (!field || field.length <= CASE_DISPLAY_LIMIT) return;
+        const a = document.createElement('a');
+        a.className = 'btn btn-link case-download';
+        a.href = `/api/v1/attempts/${attempt.id}/failed-test/${part}`;
+        a.setAttribute('download', '');
+        a.textContent = part === 'input' ? 'Скачать вход (.txt)' : 'Скачать выход (.txt)';
+        det.appendChild(a);
+      });
       list.appendChild(det);
     });
-  }
-
-  function downloadFailedCase(c) {
-    const text = [
-      `Тест ${c.name}`,
-      '',
-      '=== Вход ===',
-      c.input || '',
-      '',
-      '=== Ожидаемый вывод ===',
-      c.expected || '',
-      '',
-      '=== Фактический вывод ===',
-      c.actual || '',
-    ].join('\n');
-    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${taskID}_test_${c.name}.txt`.replace(/[^\w.-]+/g, '_');
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
   }
 
   function showResult(attempt) {
@@ -362,8 +350,10 @@
     document.getElementById('result-tests').textContent =
       attempt.total_tests > 0 ? `Пройдено тестов: ${attempt.passed_tests} из ${attempt.total_tests}` : '';
     renderStages(attempt.details && attempt.details.stages);
-    document.getElementById('result-output').textContent = attempt.output || '';
-    renderFailedDetails(attempt.details);
+    const outEl = document.getElementById('result-output');
+    outEl.textContent = attempt.output || '';
+    outEl.classList.toggle('hidden', !attempt.output);
+    renderFailedDetails(attempt);
 
     const lintBlock = document.getElementById('lint-block');
     const lintList = document.getElementById('lint-list');

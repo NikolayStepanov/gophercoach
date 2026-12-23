@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -696,6 +697,140 @@ func TestStudentAPIKeySessions(t *testing.T) {
 	}
 
 	assertNoSecretsOnDisk(t, env, key1, key2)
+}
+
+func TestFailedTestPartDownload(t *testing.T) {
+	env := setupE2E(t)
+	code := env.issueAndLogin(t)
+
+	wrong := "package main\n\nimport \"fmt\"\n\nfunc main() { fmt.Println(\"NO\") }\n"
+	resp := postJSON(t, env.client, env.appURL+"/api/v1/tasks/two_sum/submit", map[string]string{"code": wrong})
+	var subResp agent.SubmitResponse
+	decodeBody(t, resp, &subResp)
+
+	var attemptID int64
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		time.Sleep(100 * time.Millisecond)
+		att, err := env.appStore.GetAttempt(env.ctx, subResp.AttemptID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if att.Status == runner.StatusChecking {
+			continue
+		}
+		if att.Status != runner.StatusFailed {
+			t.Fatalf("attempt %d: expected %s, got %+v", subResp.AttemptID, runner.StatusFailed, att)
+		}
+		attemptID = att.ID
+		break
+	}
+	if attemptID == 0 {
+		t.Fatalf("attempt %d did not finish in time", subResp.AttemptID)
+	}
+	att, err := env.appStore.GetAttempt(env.ctx, attemptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(att.Details.FailedCases) != 1 {
+		t.Fatalf("expected 1 failed case, got %+v", att.Details)
+	}
+	testName := att.Details.FailedCases[0].Name
+	inputWant, err := os.ReadFile(filepath.Join("..", "..", "testdata", "tasks", "two_sum", "tests", testName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ansWant, err := os.ReadFile(filepath.Join("..", "..", "testdata", "tasks", "two_sum", "tests", testName+".a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dl := func(t *testing.T, client *http.Client, id int64, part string) (int, string, string) {
+		t.Helper()
+		resp, rerr := client.Get(fmt.Sprintf("%s/api/v1/attempts/%d/failed-test/%s", env.appURL, id, part))
+		if rerr != nil {
+			t.Fatal(rerr)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		body, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, resp.Header.Get("Content-Disposition"), string(body)
+	}
+
+	// Владелец посылки скачивает вход и выход целиком, без маркеров обрезки.
+	for part, want := range map[string]string{"input": string(inputWant), "expected": string(ansWant)} {
+		status, cd, body := dl(t, env.client, attemptID, part)
+		if status != http.StatusOK {
+			t.Fatalf("owner download %s: status %d", part, status)
+		}
+		if !strings.Contains(cd, "attachment") {
+			t.Fatalf("owner download %s: Content-Disposition %q", part, cd)
+		}
+		if body != want {
+			t.Fatalf("owner download %s: body does not match test file %q", part, testName)
+		}
+		if strings.Contains(body, "вывод обрезан") {
+			t.Fatalf("owner download %s: truncation marker in full file", part)
+		}
+	}
+
+	// Неизвестная часть, аноним и чужая сессия файла не получают.
+	if status, _, _ := dl(t, env.client, attemptID, "actual"); status != http.StatusNotFound {
+		t.Fatalf("invalid part: status %d, want 404", status)
+	}
+	if status, _, _ := dl(t, newCookieClient(), attemptID, "input"); status != http.StatusUnauthorized {
+		t.Fatalf("anonymous download: status %d, want 401", status)
+	}
+
+	// Другой студент не имеет доступа к чужой попытке.
+	other, err := env.maxStore.GetOrCreate(env.ctx, 1002, "petr", "Пётр Тестовый")
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherClient := newCookieClient()
+	loginResp := postLogin(t, otherClient, env.appURL, url.Values{"student_code": {other.StudentCode}})
+	_ = loginResp.Body.Close()
+	if loginResp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("second student login got %d, want 303", loginResp.StatusCode)
+	}
+	if status, _, _ := dl(t, otherClient, attemptID, "input"); status != http.StatusUnauthorized {
+		t.Fatalf("other student download: status %d, want 401", status)
+	}
+
+	// Преподаватель скачивает файл посылки любого студента.
+	teacherClient := newCookieClient()
+	tResp, err := teacherClient.PostForm(env.appURL+"/teacher/login", url.Values{"token": {"test-teacher-token"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = tResp.Body.Close()
+	if tResp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("teacher login got %d, want 303", tResp.StatusCode)
+	}
+	if status, _, body := dl(t, teacherClient, attemptID, "input"); status != http.StatusOK || body != string(inputWant) {
+		t.Fatalf("teacher download: status %d", status)
+	}
+
+	// Попытка без упавшего stdio-теста и несуществующая попытка → 404.
+	plainID, err := env.appStore.CreateAttempt(env.ctx, &storage.Attempt{
+		StudentCode: code,
+		TaskID:      "two_sum",
+		Code:        wrong,
+		Status:      runner.StatusChecking,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.appStore.UpdateAttempt(env.ctx, plainID, &storage.AttemptUpdate{
+		Status: runner.StatusPassed, PassedTests: 3, TotalTests: 3,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if status, _, _ := dl(t, env.client, plainID, "input"); status != http.StatusNotFound {
+		t.Fatalf("attempt without failed case: status %d, want 404", status)
+	}
+	if status, _, _ := dl(t, env.client, 999999, "input"); status != http.StatusNotFound {
+		t.Fatalf("missing attempt: status %d, want 404", status)
+	}
 }
 
 func postJSON(t *testing.T, client *http.Client, endpoint string, payload any) *http.Response {

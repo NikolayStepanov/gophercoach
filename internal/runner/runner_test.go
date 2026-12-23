@@ -482,6 +482,32 @@ func TestSummarizeStdioTimeoutStopsRun(t *testing.T) {
 	}
 }
 
+func TestFailedCaseTruncatesLargeFields(t *testing.T) {
+	big := strings.Repeat("x", failedCaseLimit+1000)
+	c := failedCase(0, tasks.StdioTest{Name: "1", Input: big, Output: big}, stdioOutcome{stdout: big})
+	for name, field := range map[string]string{"input": c.Input, "expected": c.Expected, "actual": c.Actual} {
+		if !strings.Contains(field, "вывод обрезан") {
+			t.Fatalf("field %s must carry truncation marker", name)
+		}
+		if len(field) >= failedCaseLimit+64 {
+			t.Fatalf("field %s too long: %d bytes", name, len(field))
+		}
+	}
+}
+
+func TestReadWorkspaceFileLimit(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "got_1"), []byte(strings.Repeat("y", 100)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := readWorkspaceFileLimit(dir, "got_1", 10); len(got) != 10 {
+		t.Fatalf("readWorkspaceFileLimit read %d bytes, want 10", len(got))
+	}
+	if got := readWorkspaceFile(dir, "missing"); got != "" {
+		t.Fatalf("missing file read as %q, want empty", got)
+	}
+}
+
 func TestExtractTestSourcesSkipsPassed(t *testing.T) {
 	testFile := `package main
 

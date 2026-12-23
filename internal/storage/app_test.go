@@ -89,6 +89,17 @@ func TestAttemptDetailsRoundTrip(t *testing.T) {
 	if got.CreatedAt.IsZero() || time.Since(got.CreatedAt) > time.Minute {
 		t.Fatalf("suspicious created_at: %s", got.CreatedAt)
 	}
+
+	byID, err := store.GetAttempt(ctx, attemptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if byID.ID != attemptID || byID.StudentCode != "SL-DETAIL" || len(byID.Details.FailedCases) != 1 {
+		t.Fatalf("GetAttempt mismatch: %+v", byID)
+	}
+	if _, err := store.GetAttempt(ctx, 999999); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expected ErrNotFound, got %v", err)
+	}
 }
 
 func TestMigrationIsIdempotent(t *testing.T) {

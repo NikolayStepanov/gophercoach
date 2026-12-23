@@ -176,9 +176,10 @@ func stdioTestStage(res *TestResult) StageResult {
 	return stage
 }
 
-// failedCaseLimit — предел хранения полей упавшего теста: данных хватает
-// для скачивания студентом, а объём записи о попытке остаётся разумным.
-const failedCaseLimit = 64 * 1024
+// failedCaseLimit — предел хранения полей упавшего теста. Детали нужны только
+// для короткого inline-показа (до ~30 строк); полные вход и эталон студент
+// скачивает отдельными файлами с сервера.
+const failedCaseLimit = 4 * 1024
 
 func failedCase(index int, test tasks.StdioTest, outcome stdioOutcome) FailedCase {
 	return FailedCase{

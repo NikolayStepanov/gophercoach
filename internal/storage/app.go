@@ -270,6 +270,18 @@ func (s *Store) LatestAttempt(ctx context.Context, studentCode, taskID string) (
 	return a, err
 }
 
+// GetAttempt возвращает попытку по идентификатору.
+func (s *Store) GetAttempt(ctx context.Context, id int64) (*Attempt, error) {
+	row := s.db.QueryRowContext(ctx, `
+		SELECT id, student_code, lab_id, code, status, passed_tests, total_tests, output, lint_warnings, details, created_at
+		FROM attempts WHERE id = ?`, id)
+	a, err := scanAttempt(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return a, err
+}
+
 // ListAttempts возвращает все попытки студента в хронологическом порядке.
 func (s *Store) ListAttempts(ctx context.Context, studentCode, taskID string) ([]*Attempt, error) {
 	rows, err := s.db.QueryContext(ctx, `
