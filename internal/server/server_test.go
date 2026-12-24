@@ -190,16 +190,52 @@ func submitAndWait(t *testing.T, env *e2eEnv, code string, wantStatus runner.Sta
 	t.Fatalf("attempt %d did not finish in time", subResp.AttemptID)
 }
 
+func waitPendingComprehension(t *testing.T, env *e2eEnv, want bool) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		stateResp, err := env.client.Get(env.appURL + "/api/v1/tasks/gradient_descent/state")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var state struct {
+			State storage.DialogState `json:"state"`
+		}
+		raw, err := io.ReadAll(stateResp.Body)
+		_ = stateResp.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(raw, &state); err != nil {
+			t.Fatal(err)
+		}
+		if state.State.PendingComprehension == want {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("pending_comprehension did not become %v", want)
+}
+
 func passLab(t *testing.T, env *e2eEnv) {
 	t.Helper()
 	submitAndWait(t, env, readFixture(t, "wrong_sign.go"), runner.StatusFailed)
 	submitAndWait(t, env, readFixture(t, "correct.go"), runner.StatusPassed)
+	waitPendingComprehension(t, env, true)
 
-	resp := postJSON(t, env.client, env.appURL+"/api/v1/tasks/gradient_descent/chat", map[string]string{"message": "Градиент вычитают, чтобы уменьшить ошибку."})
-	var chatResp agent.ChatResponse
-	decodeBody(t, resp, &chatResp)
-	if chatResp.AgentRole != "comprehension" || chatResp.State.PendingComprehension {
-		t.Fatalf("expected comprehension feedback, got %+v", chatResp)
+	answers := []string{
+		"Градиент вычитают, потому что он показывает направление роста ошибки.",
+		"Не знаю.",
+		"Усреднение по примерам делает шаг независимым от размера датасета.",
+	}
+	for i, answer := range answers {
+		resp := postJSON(t, env.client, env.appURL+"/api/v1/tasks/gradient_descent/chat", map[string]string{"message": answer})
+		var chatResp agent.ChatResponse
+		decodeBody(t, resp, &chatResp)
+		wantPending := i < agent.MaxComprehensionQuestions-1
+		if chatResp.AgentRole != "comprehension" || chatResp.State.PendingComprehension != wantPending {
+			t.Fatalf("comprehension answer %d: got %+v", i+1, chatResp)
+		}
 	}
 }
 

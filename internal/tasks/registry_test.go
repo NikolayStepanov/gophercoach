@@ -3,6 +3,7 @@ package tasks
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -19,6 +20,11 @@ func TestRegistryLoadsFixtureTasks(t *testing.T) {
 	reg := fixtureRegistry(t)
 	if got := len(reg.List()); got != 8 {
 		t.Fatalf("expected 8 fixture tasks, got %d", got)
+	}
+	for _, task := range reg.List() {
+		if strings.TrimSpace(task.Theory) == "" {
+			t.Fatalf("task %s must include theory.md for learning agents", task.Meta.ID)
+		}
 	}
 	sections := reg.Sections()
 	want := []Section{SectionLab, SectionTraining, SectionContest}

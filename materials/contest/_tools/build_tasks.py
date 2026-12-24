@@ -1,6 +1,6 @@
 """Сборка серверного каталога задач контеста (TASKS_DIR) из materials.
 
-Копирует публичные файлы задач 01-09 (task.md, template.go) и генерирует
+Копирует публичные файлы задач 01-09 (task.md, theory.md, template.go) и генерирует
 платформенный meta.yaml (секция contest, режим stdio, режим сравнения вывода).
 Тесты (tests/) и эталонные решения (reference.go) НЕ копируются: тесты
 преподаватель докладывает на сервер из архива C:/Teaching/AI/files/Contest/<N>/tests,
@@ -105,6 +105,9 @@ def build(target: Path) -> None:
         validate_statement(task_id, (src / "task.md").read_text(encoding="utf-8"))
         dst.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src / "task.md", dst / "task.md")
+        theory = src / "theory.md"
+        if theory.is_file():
+            shutil.copyfile(theory, dst / "theory.md")
         shutil.copyfile(src / "template.go", dst / "template.go")
         (dst / "meta.yaml").write_text(
             META_TEMPLATE.format(

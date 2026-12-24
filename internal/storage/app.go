@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"gophercoach/internal/runner"
@@ -50,16 +51,25 @@ type ChatMessage struct {
 	CreatedAt   time.Time `json:"created_at"`
 }
 
+// ComprehensionRecord — один завершённый обмен «вопрос — ответ — оценка».
+type ComprehensionRecord struct {
+	Question string `json:"question"`
+	Answer   string `json:"answer"`
+	Feedback string `json:"feedback"`
+}
+
 // DialogState хранит прогресс подсказок и состояние контроля понимания.
 type DialogState struct {
-	StudentCode           string `json:"student_code"`
-	TaskID                string `json:"task_id"`
-	HintLevel             int    `json:"hint_level"`
-	ConsecutiveFailures   int    `json:"consecutive_failures"`
-	PendingComprehension  bool   `json:"pending_comprehension"`
-	ComprehensionQuestion string `json:"comprehension_question,omitempty"`
-	ComprehensionAnswer   string `json:"comprehension_answer,omitempty"`
-	ComprehensionFeedback string `json:"comprehension_feedback,omitempty"`
+	StudentCode            string                `json:"student_code"`
+	TaskID                 string                `json:"task_id"`
+	HintLevel              int                   `json:"hint_level"`
+	ConsecutiveFailures    int                   `json:"consecutive_failures"`
+	PendingComprehension   bool                  `json:"pending_comprehension"`
+	ComprehensionQuestion  string                `json:"comprehension_question,omitempty"`
+	ComprehensionAnswer    string                `json:"comprehension_answer,omitempty"`
+	ComprehensionFeedback  string                `json:"comprehension_feedback,omitempty"`
+	ComprehensionQuestions []string              `json:"comprehension_questions,omitempty"`
+	ComprehensionHistory   []ComprehensionRecord `json:"comprehension_history,omitempty"`
 }
 
 // StudentSummary — сводка прогресса студента по лабораторной работе.
@@ -149,6 +159,17 @@ func migrateApp(db *sql.DB) error {
 	}
 	if err := addColumnIfMissing(db, "attempts", "details", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return fmt.Errorf("migrate app db: %w", err)
+	}
+	for _, column := range []struct {
+		name string
+		ddl  string
+	}{
+		{name: "comprehension_questions", ddl: "TEXT NOT NULL DEFAULT '[]'"},
+		{name: "comprehension_history", ddl: "TEXT NOT NULL DEFAULT '[]'"},
+	} {
+		if err := addColumnIfMissing(db, "dialog_states", column.name, column.ddl); err != nil {
+			return fmt.Errorf("migrate app db: %w", err)
+		}
 	}
 	return nil
 }
@@ -375,13 +396,16 @@ func (s *Store) ListMessages(ctx context.Context, studentCode, taskID string, li
 func (s *Store) GetDialogState(ctx context.Context, studentCode, taskID string) (*DialogState, error) {
 	row := s.db.QueryRowContext(ctx, `
 		SELECT student_code, lab_id, hint_level, consecutive_failures, pending_comprehension,
-		       comprehension_question, comprehension_answer, comprehension_feedback
+		       comprehension_question, comprehension_answer, comprehension_feedback,
+		       comprehension_questions, comprehension_history
 		FROM dialog_states WHERE student_code = ? AND lab_id = ?`, studentCode, taskID)
 
 	var st DialogState
 	var pending int
+	var questionsJSON, historyJSON string
 	err := row.Scan(&st.StudentCode, &st.TaskID, &st.HintLevel, &st.ConsecutiveFailures, &pending,
-		&st.ComprehensionQuestion, &st.ComprehensionAnswer, &st.ComprehensionFeedback)
+		&st.ComprehensionQuestion, &st.ComprehensionAnswer, &st.ComprehensionFeedback,
+		&questionsJSON, &historyJSON)
 	if errors.Is(err, sql.ErrNoRows) {
 		return &DialogState{StudentCode: studentCode, TaskID: taskID, HintLevel: 1}, nil
 	}
@@ -392,7 +416,53 @@ func (s *Store) GetDialogState(ctx context.Context, studentCode, taskID string) 
 	if st.HintLevel < 1 {
 		st.HintLevel = 1
 	}
+	if questionsJSON != "" && questionsJSON != "null" {
+		if err := json.Unmarshal([]byte(questionsJSON), &st.ComprehensionQuestions); err != nil {
+			return nil, fmt.Errorf("unmarshal comprehension questions: %w", err)
+		}
+	}
+	if historyJSON != "" && historyJSON != "null" {
+		if err := json.Unmarshal([]byte(historyJSON), &st.ComprehensionHistory); err != nil {
+			return nil, fmt.Errorf("unmarshal comprehension history: %w", err)
+		}
+	}
+	normalizeDialogState(&st)
 	return &st, nil
+}
+
+// normalizeDialogState приводит состояния, сохранённые до появления истории контроля,
+// к общему виду и сохраняет уже отвеченный контрольный вопрос.
+func normalizeDialogState(st *DialogState) {
+	if st.ComprehensionQuestions == nil {
+		st.ComprehensionQuestions = []string{}
+	}
+	if st.ComprehensionHistory == nil {
+		st.ComprehensionHistory = []ComprehensionRecord{}
+	}
+	legacyComplete := len(st.ComprehensionHistory) == 0 && st.ComprehensionQuestion != "" && st.ComprehensionAnswer != "" && st.ComprehensionFeedback != ""
+	if legacyComplete && !hasComprehensionRecord(st.ComprehensionHistory, st.ComprehensionQuestion) {
+		st.ComprehensionHistory = append(st.ComprehensionHistory, ComprehensionRecord{
+			Question: st.ComprehensionQuestion,
+			Answer:   st.ComprehensionAnswer,
+			Feedback: st.ComprehensionFeedback,
+		})
+	}
+	if st.PendingComprehension && st.ComprehensionQuestion != "" && !containsString(st.ComprehensionQuestions, st.ComprehensionQuestion) {
+		st.ComprehensionQuestions = append([]string{st.ComprehensionQuestion}, st.ComprehensionQuestions...)
+	}
+}
+
+func hasComprehensionRecord(records []ComprehensionRecord, question string) bool {
+	for _, record := range records {
+		if record.Question == question {
+			return true
+		}
+	}
+	return false
+}
+
+func containsString(items []string, want string) bool {
+	return slices.Contains(items, want)
 }
 
 // SaveDialogState сохраняет состояние диалога.
@@ -401,11 +471,26 @@ func (s *Store) SaveDialogState(ctx context.Context, st *DialogState) error {
 	if st.PendingComprehension {
 		pending = 1
 	}
-	_, err := s.db.ExecContext(ctx, `
+	questionsJSON, err := json.Marshal(st.ComprehensionQuestions)
+	if err != nil {
+		return fmt.Errorf("marshal comprehension questions: %w", err)
+	}
+	if string(questionsJSON) == "null" {
+		questionsJSON = []byte("[]")
+	}
+	historyJSON, err := json.Marshal(st.ComprehensionHistory)
+	if err != nil {
+		return fmt.Errorf("marshal comprehension history: %w", err)
+	}
+	if string(historyJSON) == "null" {
+		historyJSON = []byte("[]")
+	}
+	_, err = s.db.ExecContext(ctx, `
 		INSERT INTO dialog_states (
 			student_code, lab_id, hint_level, consecutive_failures, pending_comprehension,
-			comprehension_question, comprehension_answer, comprehension_feedback, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+			comprehension_question, comprehension_answer, comprehension_feedback,
+			comprehension_questions, comprehension_history, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
 		ON CONFLICT(student_code, lab_id) DO UPDATE SET
 			hint_level = excluded.hint_level,
 			consecutive_failures = excluded.consecutive_failures,
@@ -413,9 +498,12 @@ func (s *Store) SaveDialogState(ctx context.Context, st *DialogState) error {
 			comprehension_question = excluded.comprehension_question,
 			comprehension_answer = excluded.comprehension_answer,
 			comprehension_feedback = excluded.comprehension_feedback,
+			comprehension_questions = excluded.comprehension_questions,
+			comprehension_history = excluded.comprehension_history,
 			updated_at = CURRENT_TIMESTAMP`,
 		st.StudentCode, st.TaskID, st.HintLevel, st.ConsecutiveFailures, pending,
-		st.ComprehensionQuestion, st.ComprehensionAnswer, st.ComprehensionFeedback)
+		st.ComprehensionQuestion, st.ComprehensionAnswer, st.ComprehensionFeedback,
+		string(questionsJSON), string(historyJSON))
 	if err != nil {
 		return fmt.Errorf("save dialog state: %w", err)
 	}

@@ -174,7 +174,20 @@ attempt_id="$("$PYTHON" -c 'import json,sys; print(json.loads(sys.argv[1])["id"]
 has_agent_reply "$STUDENT_JAR" gradient_descent "$attempt_id"
 state="$(curl -fsS -b "$STUDENT_JAR" "$SERVER_URL/api/v1/tasks/gradient_descent/state")"
 json_check 'import json,sys; d=json.loads(sys.argv[1]); assert d["state"]["pending_comprehension"] is True, d["state"]' "$state"
-step "Submit correct.go -> OK and comprehension question pending"
+step "Submit correct.go -> OK and first comprehension question pending"
+
+answer_comprehension() {
+  local message="$1" want_pending="$2" label="$3"
+  local response
+  response="$(curl -fsS -b "$STUDENT_JAR" -H 'Content-Type: application/json' \
+    -d "$(printf '{"message":%s}' "$("$PYTHON" -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$message")")" \
+    "$SERVER_URL/api/v1/tasks/gradient_descent/chat")"
+  python -c 'import json,sys; d=json.loads(sys.argv[1]); assert d["agent_role"] == "comprehension"; assert d["state"]["pending_comprehension"] == (sys.argv[2] == "true"), d' "$response" "$want_pending"
+  step "$label"
+}
+answer_comprehension "Градиент вычитают, потому что он показывает направление роста ошибки." true "Comprehension answer 1 -> feedback and second question"
+answer_comprehension "Не знаю." true "Comprehension answer 2 -> direct explanation and third question"
+answer_comprehension "Усреднение по примерам делает шаг независимым от размера датасета." false "Comprehension answer 3 -> completed 3/3"
 
 summary="$(curl -fsS -H "X-Internal-Token: $INTERNAL_API_TOKEN" "$SERVER_URL/api/v1/internal/students/$STUDENT_CODE/summary")"
 json_check 'import json,sys; d=json.loads(sys.argv[1]); assert d["status"] == "passed" and d["attempts"] == 2, d' "$summary"
@@ -239,7 +252,9 @@ report_file="$RESULTS_DIR/$STUDENT_CODE/gradient_descent/report.md"
 [ -f "$report_file" ]
 grep -q "Зачтено" "$report_file"
 grep -q "Smoke test" "$report_file"
-step "Grade saved and report.md generated"
+grep -qF "**Прогресс:** 3 из 3" "$report_file"
+grep -qF "**Вопрос 3:**" "$report_file"
+step "Grade saved and report.md generated with full comprehension history"
 
 if [ -n "${BOT_CMD_PORT:-}" ] && [ -f "$DEV_DIR/maxbot.log" ]; then
   printf '/report %s\n' "$STUDENT_CODE" > "/dev/tcp/127.0.0.1/$BOT_CMD_PORT"

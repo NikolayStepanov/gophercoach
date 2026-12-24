@@ -113,13 +113,41 @@ func (o *Orchestrator) handleComprehensionAnswer(
 	ctx context.Context, client llm.Client, studentCode, taskID string, task *tasks.Task, state *storage.DialogState, text string,
 ) (*ChatResponse, error) {
 	comp := NewComprehensionAgent(client, o.guard)
-	reply, err := comp.EvaluateAnswer(ctx, task, state.ComprehensionQuestion, text)
+	question := state.ComprehensionQuestion
+	if question == "" {
+		question = nextComprehensionQuestion(state)
+	}
+	feedback, err := comp.EvaluateAnswer(ctx, task, question, text)
 	if err != nil {
 		return nil, fmt.Errorf("evaluate comprehension: %w", err)
 	}
+
 	state.PendingComprehension = false
 	state.ComprehensionAnswer = text
-	state.ComprehensionFeedback = reply
+	state.ComprehensionFeedback = feedback
+	if question != "" {
+		state.ComprehensionHistory = append(state.ComprehensionHistory, storage.ComprehensionRecord{
+			Question: question,
+			Answer:   text,
+			Feedback: feedback,
+		})
+	}
+	code := ""
+	if attempt, attemptErr := o.store.LatestAttempt(ctx, studentCode, taskID); attemptErr == nil {
+		code = attempt.Code
+	}
+	if err := o.ensureComprehensionQuestions(ctx, comp, task, code, state); err != nil {
+		return nil, fmt.Errorf("prepare next comprehension question: %w", err)
+	}
+
+	reply := feedback
+	if len(state.ComprehensionHistory) >= MaxComprehensionQuestions {
+		reply += fmt.Sprintf("\n\nКонтроль понимания завершён: отвечено на %d из %d вопросов.", MaxComprehensionQuestions, MaxComprehensionQuestions)
+	} else if next := nextComprehensionQuestion(state); next != "" {
+		state.PendingComprehension = true
+		state.ComprehensionQuestion = next
+		reply += fmt.Sprintf("\n\n**Вопрос %d из %d:**\n%s", len(state.ComprehensionHistory)+1, MaxComprehensionQuestions, next)
+	}
 	if err := o.store.SaveDialogState(ctx, state); err != nil {
 		return nil, fmt.Errorf("save dialog state: %w", err)
 	}
@@ -128,6 +156,48 @@ func (o *Orchestrator) handleComprehensionAnswer(
 	}
 	o.notifyReport(ctx, studentCode, taskID)
 	return &ChatResponse{Reply: reply, AgentRole: "comprehension", State: state}, nil
+}
+
+func nextComprehensionQuestion(state *storage.DialogState) string {
+	index := len(state.ComprehensionHistory)
+	if index >= len(state.ComprehensionQuestions) {
+		return ""
+	}
+	return state.ComprehensionQuestions[index]
+}
+
+func (o *Orchestrator) ensureComprehensionQuestions(
+	ctx context.Context, comp *ComprehensionAgent, task *tasks.Task, code string, state *storage.DialogState,
+) error {
+	if len(state.ComprehensionHistory) >= MaxComprehensionQuestions || len(state.ComprehensionQuestions) >= MaxComprehensionQuestions {
+		return nil
+	}
+	questions, err := comp.AskQuestions(ctx, task, code, MaxComprehensionQuestions-len(state.ComprehensionQuestions))
+	if err != nil {
+		return err
+	}
+	for _, question := range questions {
+		if len(state.ComprehensionQuestions) >= MaxComprehensionQuestions {
+			break
+		}
+		if containsQuestion(state.ComprehensionQuestions, question) || hasAnsweredQuestion(state.ComprehensionHistory, question) {
+			continue
+		}
+		state.ComprehensionQuestions = append(state.ComprehensionQuestions, question)
+	}
+	if len(state.ComprehensionQuestions) == 0 {
+		return errors.New("comprehension model returned no questions")
+	}
+	return nil
+}
+
+func hasAnsweredQuestion(records []storage.ComprehensionRecord, question string) bool {
+	for _, record := range records {
+		if strings.EqualFold(strings.TrimSpace(record.Question), strings.TrimSpace(question)) {
+			return true
+		}
+	}
+	return false
 }
 
 func (o *Orchestrator) routeChat(
@@ -297,17 +367,33 @@ func (o *Orchestrator) buildPassedReply(
 ) (reply, agentRole string, err error) {
 	state.ConsecutiveFailures = 0
 	state.HintLevel = 1
+	if len(state.ComprehensionHistory) >= MaxComprehensionQuestions {
+		state.PendingComprehension = false
+		reply = fmt.Sprintf(
+			"Отлично! Пройдено %d из %d тестов — задание технически зачтено.\n\nКонтроль понимания уже завершён: отвечено на %d из %d вопросов.",
+			res.Passed, res.Total, MaxComprehensionQuestions, MaxComprehensionQuestions,
+		)
+		return reply, "comprehension", nil
+	}
+
 	comp := NewComprehensionAgent(client, o.guard)
-	var question string
-	question, err = comp.AskQuestion(ctx, task, code)
-	if err != nil {
-		return "", "", fmt.Errorf("ask comprehension: %w", err)
+	if !state.PendingComprehension || state.ComprehensionQuestion == "" {
+		if err = o.ensureComprehensionQuestions(ctx, comp, task, code, state); err != nil {
+			return "", "", fmt.Errorf("ask comprehension: %w", err)
+		}
+	}
+	question := state.ComprehensionQuestion
+	if !state.PendingComprehension || question == "" {
+		question = nextComprehensionQuestion(state)
+	}
+	if question == "" {
+		return "", "", errors.New("comprehension question is empty")
 	}
 	state.PendingComprehension = true
 	state.ComprehensionQuestion = question
 	reply = fmt.Sprintf(
-		"Отлично! Пройдено %d из %d тестов — задание технически зачтено.\n\nТеперь короткий контрольный вопрос:\n%s",
-		res.Passed, res.Total, question,
+		"Отлично! Пройдено %d из %d тестов — задание технически зачтено.\n\n**Вопрос %d из %d:**\n%s",
+		res.Passed, res.Total, len(state.ComprehensionHistory)+1, MaxComprehensionQuestions, question,
 	)
 	return reply, "comprehension", nil
 }
@@ -331,6 +417,9 @@ func (o *Orchestrator) buildFailedReply(
 }
 
 func (o *Orchestrator) classify(ctx context.Context, client llm.Client, text string) string {
+	if fast := classifyFast(text); fast != "" {
+		return fast
+	}
 	msgs := []llm.Message{
 		{Role: llm.RoleSystem, Content: classifyPrompt},
 		{Role: llm.RoleUser, Content: privacy.Sanitize(text)},
@@ -348,6 +437,34 @@ func (o *Orchestrator) classify(ctx context.Context, client llm.Client, text str
 	default:
 		return "theory"
 	}
+}
+
+func classifyFast(text string) string {
+	lower := strings.ToLower(strings.TrimSpace(text))
+	if containsAnyText(lower,
+		"напиши код", "напиши функц", "напиши решение", "дай код", "дай готовый код",
+		"готовое решение", "реши за меня", "сделай за меня", "покажи решение",
+		"покажи код", "скинь код", "исправь мой код", "сдай за меня",
+	) {
+		return "code_request"
+	}
+	if containsAnyText(lower,
+		"дай подсказку", "нужна подсказка", "подскажи ошибку", "что не так с кодом",
+		"не проходит тест", "не проходят тесты", "падает тест", "падают тесты",
+		"ошибка компиляции", "не компилируется", "не работает код", "почему не работает",
+	) {
+		return "hint"
+	}
+	return ""
+}
+
+func containsAnyText(text string, needles ...string) bool {
+	for _, needle := range needles {
+		if strings.Contains(text, needle) {
+			return true
+		}
+	}
+	return false
 }
 
 func (o *Orchestrator) saveAssistant(ctx context.Context, studentCode, taskID string, attemptID int64, role, content string) error {

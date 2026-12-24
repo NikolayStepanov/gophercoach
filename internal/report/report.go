@@ -95,21 +95,30 @@ type attemptRow struct {
 	Output    string
 }
 
+type comprehensionRow struct {
+	Num      int
+	Question string
+	Answer   string
+	Feedback string
+}
+
 type viewData struct {
-	StudentCode   string
-	TaskTitle     string
-	TaskID        string
-	UpdatedAt     string
-	StatusLabel   string
-	AttemptsCount int
-	SuccessInfo   string
-	Rows          []attemptRow
-	Question      string
-	Answer        string
-	Feedback      string
-	Grade         string
-	Comment       string
-	FinalCode     string
+	StudentCode           string
+	TaskTitle             string
+	TaskID                string
+	UpdatedAt             string
+	StatusLabel           string
+	AttemptsCount         int
+	SuccessInfo           string
+	Rows                  []attemptRow
+	ComprehensionProgress string
+	Comprehension         []comprehensionRow
+	Question              string
+	Answer                string
+	Feedback              string
+	Grade                 string
+	Comment               string
+	FinalCode             string
 }
 
 func buildViewData(task *tasks.Task, sum *storage.StudentSummary, st *storage.DialogState, attempts []*storage.Attempt) viewData {
@@ -127,6 +136,8 @@ func buildViewData(task *tasks.Task, sum *storage.StudentSummary, st *storage.Di
 		Answer:        st.ComprehensionAnswer,
 		Feedback:      st.ComprehensionFeedback,
 	}
+	data.Comprehension = buildComprehensionRows(st)
+	data.ComprehensionProgress = fmt.Sprintf("%d из 3", len(data.Comprehension))
 	if data.Grade == "" {
 		data.Grade = "_не выставлена_"
 	}
@@ -175,6 +186,34 @@ func buildViewData(task *tasks.Task, sum *storage.StudentSummary, st *storage.Di
 		data.FinalCode = task.Template
 	}
 	return data
+}
+
+func buildComprehensionRows(st *storage.DialogState) []comprehensionRow {
+	records := st.ComprehensionHistory
+	if len(records) == 0 && st.ComprehensionQuestion != "" && st.ComprehensionAnswer != "" && st.ComprehensionFeedback != "" {
+		records = []storage.ComprehensionRecord{{
+			Question: st.ComprehensionQuestion,
+			Answer:   st.ComprehensionAnswer,
+			Feedback: st.ComprehensionFeedback,
+		}}
+	}
+	rows := make([]comprehensionRow, 0, len(records))
+	for i, record := range records {
+		rows = append(rows, comprehensionRow{
+			Num:      i + 1,
+			Question: defaultDash(record.Question),
+			Answer:   defaultDash(record.Answer),
+			Feedback: defaultDash(record.Feedback),
+		})
+	}
+	return rows
+}
+
+func defaultDash(value string) string {
+	if strings.TrimSpace(value) == "" {
+		return "—"
+	}
+	return value
 }
 
 // statusLabel возвращает человекочитаемое название вердикта; not_started — не статус раннера.
@@ -232,9 +271,17 @@ var reportTemplate = template.Must(template.New("report.md").Parse(`# Отчёт
 
 ## 3. Контроль понимания
 
+- **Прогресс:** {{.ComprehensionProgress}}
+{{- range .Comprehension}}
+- **Вопрос {{.Num}}:** {{.Question}}
+- **Ответ студента:** {{.Answer}}
+- **Оценка агента (справочно):** {{.Feedback}}
+{{- end}}
+{{- if not .Comprehension}}
 - **Вопрос агента:** {{.Question}}
 - **Ответ студента:** {{.Answer}}
 - **Оценка агента (справочно):** {{.Feedback}}
+{{- end}}
 
 ## 4. Оценка преподавателя
 

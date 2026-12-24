@@ -2,7 +2,9 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"gophercoach/internal/llm"
@@ -112,6 +114,14 @@ func (a *HintAgent) Hint(ctx context.Context, task *tasks.Task, code string, res
 	return a.guard.Enforce(ctx, a.llm, task, msgs, reply)
 }
 
+// MaxComprehensionQuestions ограничивает контроль понимания одной задачей.
+const MaxComprehensionQuestions = 3
+
+var (
+	numberedQuestionRe = regexp.MustCompile(`^\s*(?:\d{1,2}[.)]|[-*•])\s*(?:вопрос\s*\d+\s*:)?\s*(.+?)\s*$`)
+	serviceFeedbackRe  = regexp.MustCompile(`(?i)(?:\bстудент\b.{0,60}(?:не\s+ответил|не\s+ответила)|стоит\s+попросить|следует\s+(?:задать|спросить|попросить)|рекомендуется\s+(?:задать|спросить|попросить)|нужно\s+(?:задать|спросить|попросить))`)
+)
+
 // ComprehensionAgent проверяет понимание алгоритма после прохождения всех тестов.
 type ComprehensionAgent struct {
 	llm   llm.Client
@@ -123,11 +133,57 @@ func NewComprehensionAgent(client llm.Client, guard *Guardrail) *ComprehensionAg
 	return &ComprehensionAgent{llm: client, guard: guard}
 }
 
-// AskQuestion задаёт студенту один контрольный вопрос по его решению.
-func (a *ComprehensionAgent) AskQuestion(ctx context.Context, task *tasks.Task, code string) (string, error) {
+// AskQuestions готовит до MaxComprehensionQuestions разных контрольных вопросов по решению.
+func (a *ComprehensionAgent) AskQuestions(ctx context.Context, task *tasks.Task, code string, count int) ([]string, error) {
+	if count < 1 {
+		return nil, errors.New("number of comprehension questions must be positive")
+	}
+	if count > MaxComprehensionQuestions {
+		count = MaxComprehensionQuestions
+	}
+
 	userMsg := fmt.Sprintf(
-		"Студент успешно прошёл все тесты задачи «%s».\nЕго код:\n```go\n%s\n```\nЗадай один контрольный вопрос по принципу работы алгоритма.",
-		task.Meta.ShortTitle, privacy.SanitizeCode(code),
+		"%s\nКод студента (комментарии и персональные данные удалены):\n```go\n%s\n```\nПодготовь ровно %d разных коротких контрольных вопроса. Нумеруй вопросы с 1. Каждый вопрос должен проверять отдельную сторону понимания: принцип алгоритма, роль параметров или структур данных, поведение на ограничениях задачи.",
+		taskLearningContext(task), privacy.SanitizeCode(code), count,
+	)
+	msgs := []llm.Message{
+		{Role: llm.RoleSystem, Content: comprehensionPrompt},
+		{Role: llm.RoleUser, Content: userMsg},
+	}
+	reply, err := a.llm.Chat(ctx, msgs)
+	if err != nil {
+		return nil, fmt.Errorf("comprehension ask questions: %w", err)
+	}
+	reply, err = a.guard.Enforce(ctx, a.llm, task, msgs, reply)
+	if err != nil {
+		return nil, fmt.Errorf("comprehension questions guardrail: %w", err)
+	}
+
+	questions := parseNumberedQuestions(reply, count)
+	for attempts := 0; len(questions) < count && attempts < count*2; attempts++ {
+		question, askErr := a.askQuestion(ctx, task, code)
+		if askErr != nil {
+			return nil, askErr
+		}
+		if !containsQuestion(questions, question) {
+			questions = append(questions, question)
+		}
+	}
+	if len(questions) == 0 {
+		return nil, errors.New("comprehension model returned no questions")
+	}
+	return questions, nil
+}
+
+// AskQuestion задаёт один контрольный вопрос по его решению.
+func (a *ComprehensionAgent) AskQuestion(ctx context.Context, task *tasks.Task, code string) (string, error) {
+	return a.askQuestion(ctx, task, code)
+}
+
+func (a *ComprehensionAgent) askQuestion(ctx context.Context, task *tasks.Task, code string) (string, error) {
+	userMsg := fmt.Sprintf(
+		"%s\nКод студента (комментарии и персональные данные удалены):\n```go\n%s\n```\nЗадай один короткий контрольный вопрос по принципу работы алгоритма.",
+		taskLearningContext(task), privacy.SanitizeCode(code),
 	)
 	msgs := []llm.Message{
 		{Role: llm.RoleSystem, Content: comprehensionPrompt},
@@ -140,11 +196,54 @@ func (a *ComprehensionAgent) AskQuestion(ctx context.Context, task *tasks.Task, 
 	return a.guard.Enforce(ctx, a.llm, task, msgs, reply)
 }
 
-// EvaluateAnswer даёт справочную оценку ответа студента для преподавателя.
+func taskLearningContext(task *tasks.Task) string {
+	var sb strings.Builder
+	sb.WriteString("Условие задания:\n")
+	sb.WriteString(privacy.Sanitize(task.Statement))
+	if strings.TrimSpace(task.Theory) != "" {
+		sb.WriteString("\n\nКраткая теория:\n")
+		sb.WriteString(privacy.Sanitize(task.Theory))
+	}
+	return sb.String()
+}
+
+func parseNumberedQuestions(text string, limit int) []string {
+	if limit > MaxComprehensionQuestions {
+		limit = MaxComprehensionQuestions
+	}
+	questions := make([]string, 0, limit)
+	for line := range strings.Lines(text) {
+		line = strings.TrimSpace(line)
+		match := numberedQuestionRe.FindStringSubmatch(line)
+		if len(match) != 2 {
+			continue
+		}
+		question := strings.TrimSpace(strings.Trim(match[1], "*_`"))
+		if question == "" || containsQuestion(questions, question) {
+			continue
+		}
+		questions = append(questions, question)
+		if len(questions) == limit {
+			break
+		}
+	}
+	return questions
+}
+
+func containsQuestion(questions []string, want string) bool {
+	for _, question := range questions {
+		if strings.EqualFold(strings.TrimSpace(question), strings.TrimSpace(want)) {
+			return true
+		}
+	}
+	return false
+}
+
+// EvaluateAnswer даёт студенту прямой разбор ответа с указанием верной идеи.
 func (a *ComprehensionAgent) EvaluateAnswer(ctx context.Context, task *tasks.Task, question, answer string) (string, error) {
 	userMsg := fmt.Sprintf(
-		"Задание: %s.\nВопрос агента: %s\nОтвет студента: %s\n\nОцени ответ студента (справочно для преподавателя), не выдавая готовый код.",
-		task.Meta.ShortTitle, privacy.Sanitize(question), privacy.Sanitize(answer),
+		"%s\n\nКонтрольный вопрос: %s\nОтвет студента: %s\n\nРазбери ответ и дай краткий правильный теоретический ответ на вопрос, не выдавая готовый код.",
+		taskLearningContext(task), privacy.Sanitize(question), privacy.Sanitize(answer),
 	)
 	msgs := []llm.Message{
 		{Role: llm.RoleSystem, Content: comprehensionPrompt},
@@ -154,5 +253,30 @@ func (a *ComprehensionAgent) EvaluateAnswer(ctx context.Context, task *tasks.Tas
 	if err != nil {
 		return "", fmt.Errorf("comprehension evaluate: %w", err)
 	}
-	return a.guard.Enforce(ctx, a.llm, task, msgs, reply)
+	reply, err = a.guard.Enforce(ctx, a.llm, task, msgs, reply)
+	if err != nil {
+		return "", fmt.Errorf("comprehension evaluate guardrail: %w", err)
+	}
+	return a.enforceDirectFeedback(ctx, task, msgs, reply), nil
+}
+
+// enforceDirectFeedback заменяет служебные рекомендации, предназначенные агенту или
+// преподавателю, на безопасный ответ, обращённый к студенту.
+func (a *ComprehensionAgent) enforceDirectFeedback(ctx context.Context, task *tasks.Task, messages []llm.Message, feedback string) string {
+	if !serviceFeedbackRe.MatchString(feedback) {
+		return feedback
+	}
+
+	retryMsgs := append(append([]llm.Message(nil), messages...),
+		llm.Message{Role: llm.RoleAssistant, Content: feedback},
+		llm.Message{Role: llm.RoleUser, Content: "Перепиши ответ так, чтобы он был обращён непосредственно к студенту на «ты»: отметь верное, объясни ошибку или пробел и дай правильный концептуальный ответ. Не пиши о студенте в третьем лице, не давай рекомендаций агенту и не задавай новый вопрос."},
+	)
+	retry, err := a.llm.Chat(ctx, retryMsgs)
+	if err == nil {
+		retry, err = a.guard.Enforce(ctx, a.llm, task, retryMsgs, retry)
+	}
+	if err == nil && retry != "" && !serviceFeedbackRe.MatchString(retry) {
+		return retry
+	}
+	return "Я получил твой ответ и сохранил его. Сейчас не удалось корректно сформулировать разбор; давай продолжим контроль понимания."
 }

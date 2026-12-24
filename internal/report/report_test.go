@@ -47,6 +47,19 @@ func TestGeneratorWritesReport(t *testing.T) {
 	if err = store.SaveGrade(ctx, code, "gradient_descent", "4", "Хорошо"); err != nil {
 		t.Fatal(err)
 	}
+	if err = store.SaveDialogState(ctx, &storage.DialogState{
+		StudentCode:            code,
+		TaskID:                 "gradient_descent",
+		HintLevel:              1,
+		ComprehensionQuestions: []string{"Вопрос 1?", "Вопрос 2?", "Вопрос 3?"},
+		ComprehensionHistory: []storage.ComprehensionRecord{
+			{Question: "Вопрос 1?", Answer: "Ответ 1.", Feedback: "Верно."},
+			{Question: "Вопрос 2?", Answer: "Ответ 2.", Feedback: "Нужно дополнить."},
+			{Question: "Вопрос 3?", Answer: "Ответ 3.", Feedback: "Верно."},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
 
 	gen := NewGenerator(store, testRegistry(t), filepath.Join(t.TempDir(), "results"))
 	if err = gen.Generate(ctx, code, "gradient_descent"); err != nil {
@@ -61,7 +74,7 @@ func TestGeneratorWritesReport(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(raw)
-	for _, want := range []string{code, "TestTrainConverges", "**Оценка:** 4", "Хорошо"} {
+	for _, want := range []string{code, "TestTrainConverges", "**Оценка:** 4", "Хорошо", "**Прогресс:** 3 из 3", "**Вопрос 3:** Вопрос 3?", "Нужно дополнить."} {
 		if !strings.Contains(text, want) {
 			t.Errorf("report missing %q:\n%s", want, text)
 		}
